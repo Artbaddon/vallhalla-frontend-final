@@ -1,53 +1,54 @@
 import React, { useState, useEffect } from "react";
-import { useQuery } from "react-query";
-import { ownersAPI } from "../../../services/api";
 
-const ParkingModal = ({ show, onHide, onSubmit, parkingSpace, isLoading }) => {
+const ParkingModal = ({ 
+  show, 
+  onClose, 
+  onSubmit, 
+  parking, 
+  mode = 'create',
+  isLoading, 
+  owners = [],
+  vehicleTypes = []
+}) => {
   const [formData, setFormData] = useState({
     number: "",
-    type: "car",
-    status: "available",
-    location: "",
-    description: "",
-    owner_id: ""
+    type_id: "1", // Parking type ID (Resident, Visitor, etc.)
+    status_id: "1", // Status ID (Available, Occupied, etc.)
+    vehicle_type_id: "", // Optional vehicle type
+    user_id: "" // Optional owner assignment
   });
 
-  // Fetch owners for dropdown
-  const { data: ownersResponse } = useQuery("owners", ownersAPI.getAll, {
-    enabled: show,
-    onError: (err) => {
-      console.error("Error fetching owners:", err);
+  // Debug to see what we're getting
+  useEffect(() => {
+    if (import.meta.env.DEV && show) {
+      console.log('🔍 ParkingModal props:', { parking, mode, owners, vehicleTypes });
     }
-  });
+  }, [show, parking, mode, owners, vehicleTypes]);
 
-  const owners = ownersResponse?.data || [];
-
-  // Reset form when modal opens/closes or when editing a different parking space
+  // Reset form when modal opens/closes or when editing a different parking
   useEffect(() => {
     if (show) {
-      if (parkingSpace) {
-        // Editing existing parking space
+      if (parking && mode === 'edit') {
+        // Editing existing parking - map from database fields
         setFormData({
-          number: parkingSpace.number || "",
-          type: parkingSpace.type || "car",
-          status: parkingSpace.status || "available",
-          location: parkingSpace.location || "",
-          description: parkingSpace.description || "",
-          owner_id: parkingSpace.owner_id?.toString() || ""
+          number: parking.Parking_number || "",
+          type_id: String(parking.Parking_type_ID_FK || "1"),
+          status_id: String(parking.Parking_status_ID_FK || "1"),
+          vehicle_type_id: String(parking.Vehicle_type_ID_FK || ""),
+          user_id: String(parking.User_ID_FK || "")
         });
       } else {
-        // Creating new parking space
+        // Creating new parking
         setFormData({
           number: "",
-          type: "car",
-          status: "available",
-          location: "",
-          description: "",
-          owner_id: ""
+          type_id: "1",
+          status_id: "1",
+          vehicle_type_id: "",
+          user_id: ""
         });
       }
     }
-  }, [show, parkingSpace]);
+  }, [show, parking, mode]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -57,213 +58,225 @@ const ParkingModal = ({ show, onHide, onSubmit, parkingSpace, isLoading }) => {
   const handleSubmit = (e) => {
     e.preventDefault();
 
-    // Convert string IDs to numbers
-    const submissionData = {
-      ...formData,
-      owner_id: formData.owner_id ? parseInt(formData.owner_id) : null
+    // Build payload with proper types
+    const payload = {
+      number: formData.number,
+      type_id: parseInt(formData.type_id, 10) || null,
+      status_id: parseInt(formData.status_id, 10) || null,
+      vehicle_type_id: formData.vehicle_type_id ? parseInt(formData.vehicle_type_id, 10) : null,
+      user_id: formData.user_id ? parseInt(formData.user_id, 10) : null
     };
 
-    onSubmit(
-      parkingSpace
-        ? { id: parkingSpace.id, data: submissionData }
-        : submissionData
-    );
+    // Remove null values except user_id (which can be null for unassigned)
+    const cleanPayload = Object.entries(payload).reduce((acc, [key, value]) => {
+      if (value !== null || key === 'user_id' || key === 'vehicle_type_id') {
+        acc[key] = value;
+      }
+      return acc;
+    }, {});
+
+    if (import.meta.env.DEV) {
+      console.log('🔍 Submitting parking payload:', cleanPayload);
+    }
+
+    onSubmit(cleanPayload);
   };
 
   if (!show) return null;
 
+  // Hardcoded parking types (could be fetched from API if needed)
+  // Hardcoded parking types (could be fetched from API if needed)
+  const PARKING_TYPES = [
+    { id: 1, name: 'Residente' },
+    { id: 2, name: 'Visitante' },
+    { id: 3, name: 'Discapacitado' },
+    { id: 4, name: 'Motocicleta' },
+    { id: 5, name: 'Carga' }
+  ];
+
+  // Hardcoded parking statuses
+  const PARKING_STATUSES = [
+    { id: 1, name: 'Disponible' },
+    { id: 2, name: 'Ocupado' },
+    { id: 3, name: 'Reservado' },
+    { id: 4, name: 'Mantenimiento' },
+    { id: 5, name: 'Visitante' }
+  ];
+
+  const isViewMode = mode === 'view';
+
   return (
-    <div className="modal-backdrop" style={{
-      position: 'fixed',
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      zIndex: 1050
-    }}>
-      <div className="modal-content" style={{
-        backgroundColor: 'white',
-        borderRadius: '5px',
-        width: '90%',
-        maxWidth: '600px',
-        maxHeight: '90vh',
-        overflow: 'auto',
-        position: 'relative'
-      }}>
-        <div className="modal-header" style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          padding: '1rem',
-          borderBottom: '1px solid #dee2e6'
-        }}>
-          <h5 className="modal-title">
-            {parkingSpace ? "Editar Espacio de Parqueo" : "Crear Espacio de Parqueo"}
-          </h5>
-          <button 
-            type="button" 
-            className="btn-close" 
-            onClick={onHide}
-            aria-label="Close"
-            style={{
-              background: 'transparent',
-              border: 0,
-              fontSize: '1.5rem',
-              fontWeight: 'bold',
-              cursor: 'pointer'
-            }}
-          >
-            &times;
+    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal-container" style={{ maxWidth: '600px' }}>
+        <div className="modal-header">
+          <h2>{mode === 'edit' ? 'Editar Parqueadero' : mode === 'view' ? 'Ver Parqueadero' : 'Nuevo Parqueadero'}</h2>
+          <button type="button" className="btn-close" onClick={onClose} disabled={isLoading}>
+            <i className="bi bi-x"></i>
           </button>
         </div>
+
         <form onSubmit={handleSubmit}>
-          <div className="modal-body" style={{ padding: '1rem' }}>
+          <div className="modal-body">
+            {/* Number Field */}
+            <div className="mb-3">
+              <label htmlFor="number" className="form-label">
+                Número de Parqueadero <span className="text-danger">*</span>
+              </label>
+              <input
+                type="text"
+                className="form-control"
+                id="number"
+                name="number"
+                value={formData.number}
+                onChange={handleChange}
+                placeholder="Ej: A-101, B-205, S1-24"
+                required
+                disabled={isViewMode}
+              />
+            </div>
+
             <div className="row">
+              {/* Type Field */}
               <div className="col-md-6">
                 <div className="mb-3">
-                  <label htmlFor="number" className="form-label">
-                    Número <span className="text-danger">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    id="number"
-                    name="number"
-                    value={formData.number}
-                    onChange={handleChange}
-                    placeholder="Ej: A-101"
-                    required
-                  />
-                </div>
-              </div>
-              <div className="col-md-6">
-                <div className="mb-3">
-                  <label htmlFor="type" className="form-label">
+                  <label htmlFor="type_id" className="form-label">
                     Tipo <span className="text-danger">*</span>
                   </label>
                   <select
                     className="form-select"
-                    id="type"
-                    name="type"
-                    value={formData.type}
+                    id="type_id"
+                    name="type_id"
+                    value={formData.type_id}
                     onChange={handleChange}
                     required
+                    disabled={isViewMode}
                   >
-                    <option value="car">Automóvil</option>
-                    <option value="motorcycle">Motocicleta</option>
-                    <option value="bicycle">Bicicleta</option>
+                    {PARKING_TYPES.map((type) => (
+                      <option key={type.id} value={type.id}>
+                        {type.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
-            </div>
 
-            <div className="row">
+              {/* Status Field */}
               <div className="col-md-6">
                 <div className="mb-3">
-                  <label htmlFor="status" className="form-label">
+                  <label htmlFor="status_id" className="form-label">
                     Estado <span className="text-danger">*</span>
                   </label>
                   <select
                     className="form-select"
-                    id="status"
-                    name="status"
-                    value={formData.status}
+                    id="status_id"
+                    name="status_id"
+                    value={formData.status_id}
                     onChange={handleChange}
                     required
+                    disabled={isViewMode}
                   >
-                    <option value="available">Disponible</option>
-                    <option value="occupied">Ocupado</option>
-                    <option value="reserved">Reservado</option>
-                    <option value="maintenance">En Mantenimiento</option>
+                    {PARKING_STATUSES.map((status) => (
+                      <option key={status.id} value={status.id}>
+                        {status.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
-              <div className="col-md-6">
-                <div className="mb-3">
-                  <label htmlFor="location" className="form-label">
-                    Ubicación <span className="text-danger">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    id="location"
-                    name="location"
-                    value={formData.location}
-                    onChange={handleChange}
-                    placeholder="Ej: Sótano 1, Torre Norte"
-                    required
-                  />
-                </div>
-              </div>
             </div>
 
+            {/* Vehicle Type Field */}
             <div className="mb-3">
-              <label htmlFor="description" className="form-label">
-                Descripción
-              </label>
-              <textarea
-                className="form-control"
-                id="description"
-                name="description"
-                rows={3}
-                value={formData.description}
-                onChange={handleChange}
-                placeholder="Información adicional sobre el espacio"
-              />
-            </div>
-
-            <div className="mb-3">
-              <label htmlFor="owner_id" className="form-label">
-                Propietario Asignado
+              <label htmlFor="vehicle_type_id" className="form-label">
+                Tipo de Vehículo (Opcional)
               </label>
               <select
                 className="form-select"
-                id="owner_id"
-                name="owner_id"
-                value={formData.owner_id}
+                id="vehicle_type_id"
+                name="vehicle_type_id"
+                value={formData.vehicle_type_id}
                 onChange={handleChange}
+                disabled={isViewMode}
               >
-                <option value="">Sin asignar</option>
-                {owners.map((owner) => (
-                  <option key={owner.id} value={owner.id.toString()}>
-                    {owner.first_name} {owner.last_name}
-                  </option>
-                ))}
+                <option value="">Sin especificar</option>
+                {vehicleTypes.map((vType) => {
+                  const id = vType.Vehicle_type_id ?? vType.id;
+                  const name = vType.Vehicle_type_name ?? vType.name ?? `Tipo ${id}`;
+                  return (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  );
+                })}
               </select>
             </div>
+
+            {/* Owner Assignment Field */}
+            <div className="mb-3">
+              <label htmlFor="user_id" className="form-label">
+                Propietario Asignado (Opcional)
+              </label>
+              <select
+                className="form-select"
+                id="user_id"
+                name="user_id"
+                value={formData.user_id}
+                onChange={handleChange}
+                disabled={isViewMode}
+              >
+                <option value="">Sin asignar</option>
+                {owners.map((owner) => {
+                  // Support multiple property name patterns from backend
+                  const userId = owner.User_FK_ID ?? owner.user_id ?? owner.User_id;
+                  const ownerId = owner.Owner_id ?? owner.id ?? owner.owner_id;
+                  const firstName = owner.Owner_first_name ?? owner.first_name ?? owner.firstName ?? '';
+                  const lastName = owner.Owner_last_name ?? owner.last_name ?? owner.lastName ?? '';
+                  const fullName = owner.Profile_fullName ?? owner.fullName ?? `${firstName} ${lastName}`.trim();
+                  const userName = owner.Users_name ?? owner.username ?? owner.name ?? '';
+                  const email = owner.Users_email ?? owner.email ?? owner.Owner_email ?? '';
+                  const displayName = fullName || userName || email || `Propietario ${ownerId}`;
+                  
+                  return (
+                    <option key={userId ?? ownerId} value={userId}>
+                      {displayName} {email && fullName ? `(${email})` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+              <small className="form-text text-muted">
+                Seleccione un propietario para asignar este parqueadero
+              </small>
+            </div>
           </div>
-          <div className="modal-footer" style={{
-            display: 'flex',
-            justifyContent: 'flex-end',
-            padding: '1rem',
-            borderTop: '1px solid #dee2e6'
-          }}>
-            <button 
-              type="button" 
-              className="btn btn-secondary" 
-              onClick={onHide} 
+
+          <div className="modal-footer">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={onClose}
               disabled={isLoading}
             >
-              Cancelar
+              {isViewMode ? 'Cerrar' : 'Cancelar'}
             </button>
-            <button 
-              type="submit" 
-              className="btn btn-primary" 
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <>
-                  <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-                  {parkingSpace ? "Actualizando..." : "Creando..."}
-                </>
-              ) : (
-                parkingSpace ? "Actualizar" : "Crear"
-              )}
-            </button>
+            {!isViewMode && (
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={isLoading}
+              >
+                {isLoading ? (
+                  <>
+                    <span className="spinner-border spinner-border-sm me-2" role="status"></span>
+                    {mode === 'edit' ? 'Actualizando...' : 'Creando...'}
+                  </>
+                ) : (
+                  <>
+                    <i className={`bi bi-${mode === 'edit' ? 'save' : 'plus-lg'} me-2`}></i>
+                    {mode === 'edit' ? 'Actualizar' : 'Crear'}
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </form>
       </div>

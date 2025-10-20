@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { toast } from 'react-hot-toast';
 import {
   apartmentsAPI,
   towersAPI,
@@ -326,8 +327,19 @@ const Apartments = () => {
         await apartmentsResource.create(payload);
       }
     } catch (error) {
-      const apiMessage = error?.response?.data || error?.message;
-      console.error('Error al guardar apartamento', error, apiMessage);
+      // Enhanced error logging for 400 Bad Request debugging
+      console.error('❌ Error al guardar apartamento:', error);
+      console.error('❌ Payload enviado:', payload);
+      console.error('❌ Response status:', error?.response?.status);
+      console.error('❌ Response data:', error?.response?.data);
+      console.error('❌ Response headers:', error?.response?.headers);
+      
+      // Show detailed error message to user
+      const apiMessage = error?.response?.data?.message || 
+                        error?.response?.data?.error ||
+                        JSON.stringify(error?.response?.data) ||
+                        error?.message;
+      toast.error(`Error: ${apiMessage}`);
     }
   };
 

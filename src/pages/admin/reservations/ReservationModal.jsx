@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { reservationsAPI } from '../../../services/apiService';
+import { useAuth } from '../../../contexts/AuthContext';
 
 const ReservationModal = ({ 
   show, 
   mode, 
-  reservation, 
+  reservation,
+  selectedDate, // Fecha seleccionada del calendario
   facilities, 
   reservationTypes, 
   reservationStatus, 
@@ -12,6 +14,9 @@ const ReservationModal = ({
   onClose, 
   onSave 
 }) => {
+  const { user } = useAuth(); // Get current user info
+  const isOwner = user?.roleName === 'Propietario' || user?.roleId === 3;
+  const isAdmin = user?.roleName === 'Administrador' || user?.roleId === 1;
   const [formData, setFormData] = useState({
     owner_id: '',
     type_id: '',
@@ -26,6 +31,12 @@ const ReservationModal = ({
 
   useEffect(() => {
     if (show) {
+      // Debug: Log owners structure to find correct property names
+      if (owners && owners.length > 0) {
+        console.log('🔍 Sample owner object:', owners[0]);
+        console.log('🔍 Owner properties:', Object.keys(owners[0]));
+      }
+      
       if (mode === 'edit' && reservation) {
         // Format dates for datetime-local input
         const startDate = reservation.Reservation_start_time ? 
@@ -43,12 +54,38 @@ const ReservationModal = ({
           status_id: reservation.Reservation_status_FK_ID || 1
         });
       } else if (mode === 'create') {
-        // Reset form for create mode
+        // Auto-fill owner if user is an owner
+        let autoOwnerId = '';
+        if (isOwner && user?.userId) {
+          // Find owner by user ID
+          const currentOwner = owners.find(o => o.User_FK_ID === user.userId || o.Owner_id === user.userId);
+          if (currentOwner) {
+            autoOwnerId = currentOwner.Owner_id;
+          }
+        }
+
+        // Auto-fill date if selected from calendar
+        let autoStartDate = '';
+        if (selectedDate) {
+          try {
+            // Set start date to the selected date at 8:00 AM
+            const date = new Date(selectedDate + 'T08:00:00');
+            // Verify the date is valid
+            if (!isNaN(date.getTime())) {
+              autoStartDate = date.toISOString().slice(0, 16);
+            }
+          } catch (error) {
+            console.error('Error parsing selected date:', error);
+            // If error, just leave autoStartDate empty
+          }
+        }
+
+        // Reset form for create mode with auto-filled values
         setFormData({
-          owner_id: '',
+          owner_id: autoOwnerId,
           type_id: '',
           facility_id: '',
-          start_date: '',
+          start_date: autoStartDate,
           end_date: '',
           description: '',
           status_id: 1
@@ -56,7 +93,7 @@ const ReservationModal = ({
       }
       setErrors({});
     }
-  }, [show, mode, reservation]);
+  }, [show, mode, reservation, selectedDate, isOwner, user, owners]);
 
   // Handle escape key
   useEffect(() => {
@@ -183,6 +220,44 @@ const ReservationModal = ({
       } else {
         setErrors({ general: 'Error al guardar la reserva: ' + error.message });
       }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleApprove = async () => {
+    if (!reservation || !isAdmin) return;
+    
+    setLoading(true);
+    try {
+      await reservationsAPI.update(reservation.Reservation_id, {
+        status_id: 2 // Confirmed status
+      });
+      onSave();
+    } catch (error) {
+      console.error('Error approving reservation:', error);
+      setErrors({ general: 'Error al aprobar la reserva: ' + error.message });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!reservation || !isAdmin) return;
+    
+    if (!window.confirm('¿Está seguro que desea rechazar esta reserva?')) {
+      return;
+    }
+    
+    setLoading(true);
+    try {
+      await reservationsAPI.update(reservation.Reservation_id, {
+        status_id: 4 // Cancelled status
+      });
+      onSave();
+    } catch (error) {
+      console.error('Error rejecting reservation:', error);
+      setErrors({ general: 'Error al rechazar la reserva: ' + error.message });
     } finally {
       setLoading(false);
     }
@@ -330,14 +405,27 @@ const ReservationModal = ({
                       name="owner_id"
                       value={formData.owner_id}
                       onChange={handleInputChange}
-                      disabled={loading || isEditMode}
+                      disabled={loading || isEditMode || isOwner}
                     >
                       <option value="">Seleccione un propietario</option>
-                      {owners.map(owner => (
-                        <option key={`owner-${owner.Owner_id}`} value={owner.Owner_id}>
-                          {owner.Profile_fullName || 'Sin nombre'} - Apt {owner.Apartment_number || 'N/A'}
-                        </option>
-                      ))}
+                      {owners.map(owner => {
+                        // Get apartment info from various possible property names
+                        const aptNumber = owner.Apartment_number || 
+                                        owner.apartment_number || 
+                                        owner.Apartment_FK_ID || 
+                                        owner.apartment_id;
+                        const aptInfo = aptNumber ? ` - Apt ${aptNumber}` : '';
+                        const ownerName = owner.Profile_fullName || 
+                                        owner.full_name || 
+                                        owner.name || 
+                                        'Sin nombre';
+                        
+                        return (
+                          <option key={`owner-${owner.Owner_id}`} value={owner.Owner_id}>
+                            {ownerName}{aptInfo}
+                          </option>
+                        );
+                      })}
                     </select>
                     {errors.owner_id && (
                       <div className="invalid-feedback">{errors.owner_id}</div>
@@ -461,6 +549,49 @@ const ReservationModal = ({
             >
               {isViewMode ? 'Cerrar' : 'Cancelar'}
             </button>
+            
+            {/* Admin approval/rejection buttons - only show in view mode for pending reservations */}
+            {isViewMode && isAdmin && reservation?.Reservation_status_FK_ID === 1 && (
+              <>
+                <button 
+                  type="button" 
+                  className="btn btn-danger"
+                  onClick={handleReject}
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <>
+                      <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                      Rechazando...
+                    </>
+                  ) : (
+                    <>
+                      <i className="bi bi-x-circle me-1"></i>
+                      Rechazar
+                    </>
+                  )}
+                </button>
+                <button 
+                  type="button" 
+                  className="btn btn-success"
+                  onClick={handleApprove}
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <>
+                      <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                      Aprobando...
+                    </>
+                  ) : (
+                    <>
+                      <i className="bi bi-check-circle me-1"></i>
+                      Aprobar
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+            
             {!isViewMode && (
               <button 
                 type="submit" 

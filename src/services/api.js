@@ -24,7 +24,8 @@ import api, {
   reservationTypesAPI,
   reservationStatusAPI,
   surveyAPI,
-  guardsAPI
+  guardsAPI,
+  profileAPI
 } from './apiService';
 
 export {
@@ -49,7 +50,8 @@ export {
   reservationTypesAPI,
   reservationStatusAPI,
   surveyAPI,
-  guardsAPI
+  guardsAPI,
+  profileAPI
 };
 
 export default api; 

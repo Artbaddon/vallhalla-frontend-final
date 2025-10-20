@@ -1,26 +1,58 @@
 import React, { useState, useEffect } from 'react';
 import { surveyAPI } from '../../../services/api';
+import { useAuth } from '../../../contexts/AuthContext';
 import SurveyModal from './SurveyModal';
+import SurveyResponseModal from './SurveyResponseModal';
+import SurveyResultsModal from './SurveyResultsModal';
 import './Surveys.css';
 
 const Surveys = () => {
+  const { user } = useAuth();
+  const isAdmin = user?.roleName === 'Administrador' || user?.roleId === 1;
+  
   const [surveys, setSurveys] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [showModal, setShowModal] = useState(false);
+  const [showResponseModal, setShowResponseModal] = useState(false);
+  const [showResultsModal, setShowResultsModal] = useState(false);
   const [editingSurvey, setEditingSurvey] = useState(null);
   const [modalMode, setModalMode] = useState('create');
+  const [answeredSurveys, setAnsweredSurveys] = useState(new Set());
 
   useEffect(() => {
     loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadData = async () => {
     try {
       setLoading(true);
       const response = await surveyAPI.getAll();
-      console.log('Surveys data received:', response);
-      setSurveys(response.data || []);
+      
+      let surveysData = response.data || response || [];
+      
+      // Filter surveys based on user role
+      if (!isAdmin) {
+        // Users only see active surveys
+        surveysData = surveysData.filter(survey => survey.status === 'active');
+        
+        // Check which surveys the user has already answered
+        const answeredSet = new Set();
+        for (const survey of surveysData) {
+          try {
+            const hasAnswered = await surveyAPI.checkIfAnswered(survey.survey_id);
+            if (hasAnswered) {
+              answeredSet.add(survey.survey_id);
+            }
+          } catch (err) {
+            console.error(`Error checking if survey ${survey.survey_id} was answered:`, err);
+          }
+        }
+        setAnsweredSurveys(answeredSet);
+      }
+      
+      setSurveys(surveysData);
     } catch (err) {
       console.error('Error loading surveys:', err);
       setError('Error al cargar las encuestas');
@@ -43,8 +75,14 @@ const Surveys = () => {
 
   const handleView = (survey) => {
     setEditingSurvey(survey);
-    setModalMode('view');
-    setShowModal(true);
+    if (isAdmin) {
+      // Admin uses SurveyModal in view mode
+      setModalMode('view');
+      setShowModal(true);
+    } else {
+      // Users see the response modal (they can respond directly)
+      setShowResponseModal(true);
+    }
   };
 
   const handleDelete = async (survey) => {
@@ -74,29 +112,160 @@ const Surveys = () => {
     }
   };
 
-  const handleDownloadReport = () => {
-    // TODO: Implement report download functionality
-    alert('Funcionalidad de descarga de reportes en desarrollo');
+  const handleRespond = async (survey) => {
+    // Check if user has already answered
+    if (answeredSurveys.has(survey.survey_id)) {
+      alert('Ya has respondido esta encuesta. Solo puedes responder una vez.');
+      return;
+    }
+    
+    // Double-check with API
+    try {
+      const hasAnswered = await surveyAPI.checkIfAnswered(survey.survey_id);
+      if (hasAnswered) {
+        alert('Ya has respondido esta encuesta. Solo puedes responder una vez.');
+        setAnsweredSurveys(prev => new Set([...prev, survey.survey_id]));
+        return;
+      }
+    } catch (err) {
+      console.error('Error checking survey status:', err);
+    }
+    
+    setEditingSurvey(survey);
+    setShowResponseModal(true);
+  };
+
+  const handleViewResults = (survey) => {
+    setEditingSurvey(survey);
+    setShowResultsModal(true);
+  };
+
+  const handleResponseSubmit = async (answers) => {
+    try {
+      console.log('📤 Submitting survey response with answers:', answers);
+      
+      // Check one more time before submitting
+      if (answers.length > 0) {
+        const surveyId = answers[0].survey_id;
+        const hasAnswered = await surveyAPI.checkIfAnswered(surveyId);
+        if (hasAnswered) {
+          alert('Ya has respondido esta encuesta. Solo puedes responder una vez.');
+          setShowResponseModal(false);
+          loadData();
+          return;
+        }
+      }
+      
+      // answers already formatted as array of {survey_id, question_id, value}
+      await surveyAPI.submitAnswer(answers);
+      
+      // Mark survey as answered
+      if (answers.length > 0) {
+        const surveyId = answers[0].survey_id;
+        setAnsweredSurveys(prev => new Set([...prev, surveyId]));
+      }
+      
+      alert('¡Respuesta enviada exitosamente!');
+      setShowResponseModal(false);
+      loadData(); // Reload to update pending surveys
+    } catch (err) {
+      console.error('❌ Error submitting survey response:', err);
+      console.error('❌ Error details:', err.response?.data);
+      throw err;
+    }
   };
 
   const handleModalSubmit = async (data) => {
     try {
-      console.log('Submitting survey data:', data);
-      console.log('Modal mode:', modalMode);
+      console.log('📤 Submitting survey data:', data);
+      console.log('📋 Modal mode:', modalMode);
       
       if (modalMode === 'create') {
-        const result = await surveyAPI.create(data);
-        console.log('Survey created successfully:', result);
+        // Validate we have at least one question
+        if (!data.questions || data.questions.length === 0) {
+          alert('Debe agregar al menos una pregunta');
+          return;
+        }
+
+        // Step 1: Create the survey WITH the first question (backend requirement)
+        const firstQuestion = data.questions[0];
+        const surveyData = {
+          title: data.title,
+          description: data.description,
+          status: data.status,
+          start_date: data.start_date || null,
+          end_date: data.end_date || null,
+          question: {
+            title: firstQuestion.title,
+            question_type_id: firstQuestion.question_type_id,
+            options: firstQuestion.options
+          }
+        };
+        
+        console.log('📝 Step 1: Creating survey with first question...', surveyData);
+        const surveyResult = await surveyAPI.create(surveyData);
+        console.log('✅ Survey created:', surveyResult);
+        
+        // Extract survey_id from response - try multiple paths and formats
+        let newSurveyId;
+        if (surveyResult.data?.data?.survey_id) {
+          newSurveyId = surveyResult.data.data.survey_id;
+        } else if (surveyResult.data?.data?.surveyId) {
+          newSurveyId = surveyResult.data.data.surveyId;
+        } else if (surveyResult.data?.survey_id) {
+          newSurveyId = surveyResult.data.survey_id;
+        } else if (surveyResult.data?.surveyId) {
+          newSurveyId = surveyResult.data.surveyId;
+        } else if (surveyResult.survey_id) {
+          newSurveyId = surveyResult.survey_id;
+        } else if (surveyResult.surveyId) {
+          newSurveyId = surveyResult.surveyId;
+        }
+        
+        console.log('🆔 New survey ID:', newSurveyId);
+        
+        if (!newSurveyId) {
+          console.error('❌ Could not extract survey_id from response:', surveyResult);
+          alert('Error: No se pudo obtener el ID de la encuesta creada');
+          return;
+        }
+        
+        // Step 2: Create remaining questions (if any)
+        if (data.questions.length > 1 && newSurveyId) {
+          console.log(`📝 Step 2: Creating ${data.questions.length - 1} additional questions...`);
+          
+          for (let i = 1; i < data.questions.length; i++) {
+            const question = data.questions[i];
+            const questionData = {
+              survey_id: newSurveyId,
+              title: question.title,
+              question_type_id: question.question_type_id,
+              options: question.options
+            };
+            
+            console.log(`📝 Creating question ${i + 1}/${data.questions.length}:`, questionData);
+            const questionResult = await surveyAPI.createQuestion(questionData);
+            console.log(`✅ Question ${i + 1} created:`, questionResult);
+          }
+          
+          console.log('✅ All additional questions created successfully!');
+        } else {
+          console.log('ℹ️ No additional questions to create (only 1 question total)');
+        }
+        
+        alert('¡Encuesta creada exitosamente!');
       } else if (modalMode === 'edit') {
         const result = await surveyAPI.update(editingSurvey.survey_id, data);
-        console.log('Survey updated successfully:', result);
+        console.log('✅ Survey updated:', result);
       }
+      
       setShowModal(false);
       loadData();
     } catch (err) {
-      console.error('Error saving survey:', err);
-      console.error('Error details:', err.response?.data);
-      console.error('Error status:', err.response?.status);
+      console.error('❌ Error saving survey:', err);
+      console.error('❌ Error details:', err.response?.data);
+      console.error('❌ Error status:', err.response?.status);
+      alert('Error al crear la encuesta: ' + (err.response?.data?.message || err.message));
       throw err;
     }
   };
@@ -150,16 +319,17 @@ const Surveys = () => {
     <div className="surveys-page">
       {/* Header */}
       <div className="page-header">
-        <h1>Gestión de Encuestas</h1>
+        <h1>{isAdmin ? 'Gestión de Encuestas' : 'Encuestas Disponibles'}</h1>
         <div className="header-actions">
-          <button 
-            className="btn btn-outline-primary me-2" 
-            onClick={handleCreate}
-          >
-            <i className="bi bi-plus-lg me-1"></i>
-            Crear encuesta
-          </button>
-       
+          {isAdmin && (
+            <button 
+              className="btn btn-outline-primary me-2" 
+              onClick={handleCreate}
+            >
+              <i className="bi bi-plus-lg me-1"></i>
+              Crear encuesta
+            </button>
+          )}
         </div>
       </div>
 
@@ -167,7 +337,8 @@ const Surveys = () => {
       <div className="surveys-container">
         {surveys.length === 0 ? (
           <div className="empty-state">
-            <p>No hay encuestas disponibles</p>
+            <i className="bi bi-clipboard-x display-1 text-muted mb-3"></i>
+            <p>{isAdmin ? 'No hay encuestas creadas' : 'No hay encuestas disponibles para responder'}</p>
           </div>
         ) : (
           <div className="surveys-grid">
@@ -182,41 +353,88 @@ const Surveys = () => {
                   <p className="survey-description">
                     {survey.description || 'Sin descripción'}
                   </p>
+                  
+                  {survey.start_date && (
+                    <div className="survey-dates">
+                      <small className="text-muted">
+                        <i className="bi bi-calendar me-1"></i>
+                        {new Date(survey.start_date).toLocaleDateString('es-ES')}
+                        {survey.end_date && ` - ${new Date(survey.end_date).toLocaleDateString('es-ES')}`}
+                      </small>
+                    </div>
+                  )}
                 </div>
                 
                 <div className="survey-actions">
-                  <button 
-                    className="btn btn-outline-primary btn-sm"
-                    onClick={() => handleEdit(survey)}
-                  >
-                    <i className="bi bi-pencil me-1"></i>
-                    Editar
-                  </button>
-                  
-                  <button 
-                    className="btn btn-outline-danger btn-sm"
-                    onClick={() => handleDelete(survey)}
-                  >
-                    <i className="bi bi-trash me-1"></i>
-                    Eliminar
-                  </button>
-                  
-                  <button 
-                    className="btn btn-outline-info btn-sm"
-                    onClick={() => handleView(survey)}
-                  >
-                    <i className="bi bi-eye me-1"></i>
-                    Vista previa
-                  </button>
-                  
-                  {survey.status === 'active' && (
-                    <button 
-                      className="btn btn-outline-success btn-sm"
-                      onClick={() => handleFinalize(survey)}
-                    >
-                      <i className="bi bi-check-circle me-1"></i>
-                      Finalizar
-                    </button>
+                  {isAdmin ? (
+                    <>
+                      <button 
+                        className="btn btn-outline-primary btn-sm"
+                        onClick={() => handleEdit(survey)}
+                        title="Editar encuesta"
+                      >
+                        <i className="bi bi-pencil me-1"></i>
+                        Editar
+                      </button>
+                      
+                      <button 
+                        className="btn btn-outline-danger btn-sm"
+                        onClick={() => handleDelete(survey)}
+                        title="Eliminar encuesta"
+                      >
+                        <i className="bi bi-trash me-1"></i>
+                        Eliminar
+                      </button>
+                      
+                      <button 
+                        className="btn btn-outline-info btn-sm"
+                        onClick={() => handleView(survey)}
+                        title="Vista previa"
+                      >
+                        <i className="bi bi-eye me-1"></i>
+                        Vista previa
+                      </button>
+                      
+                      {survey.status === 'active' && (
+                        <button 
+                          className="btn btn-outline-warning btn-sm"
+                          onClick={() => handleFinalize(survey)}
+                          title="Finalizar encuesta"
+                        >
+                          <i className="bi bi-check-circle me-1"></i>
+                          Finalizar
+                        </button>
+                      )}
+                      
+                      {(survey.status === 'closed' || survey.status === 'active') && (
+                        <button 
+                          className="btn btn-outline-success btn-sm"
+                          onClick={() => handleViewResults(survey)}
+                          title="Ver resultados y estadísticas"
+                        >
+                          <i className="bi bi-bar-chart me-1"></i>
+                          Ver resultados
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {answeredSurveys.has(survey.survey_id) ? (
+                        <div className="alert alert-success mb-0 text-center">
+                          <i className="bi bi-check-circle-fill me-2"></i>
+                          Ya has respondido esta encuesta
+                        </div>
+                      ) : (
+                        <button 
+                          className="btn btn-primary w-100"
+                          onClick={() => handleRespond(survey)}
+                          title="Responder encuesta"
+                        >
+                          <i className="bi bi-pencil-square me-2"></i>
+                          Responder Encuesta
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -225,7 +443,7 @@ const Surveys = () => {
         )}
       </div>
 
-      {/* Modal */}
+      {/* Admin Modal - Create/Edit */}
       {showModal && (
         <SurveyModal
           show={showModal}
@@ -233,6 +451,25 @@ const Surveys = () => {
           survey={editingSurvey}
           onClose={handleModalClose}
           onSubmit={handleModalSubmit}
+        />
+      )}
+
+      {/* User Response Modal */}
+      {showResponseModal && editingSurvey && (
+        <SurveyResponseModal
+          show={showResponseModal}
+          survey={editingSurvey}
+          onClose={() => setShowResponseModal(false)}
+          onSubmit={handleResponseSubmit}
+        />
+      )}
+
+      {/* Admin Results Modal */}
+      {showResultsModal && editingSurvey && (
+        <SurveyResultsModal
+          show={showResultsModal}
+          survey={editingSurvey}
+          onClose={() => setShowResultsModal(false)}
         />
       )}
     </div>

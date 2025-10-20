@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import toast from 'react-hot-toast';
 import { AdminPageLayout } from '../../../components/common';
 import { useAuth } from '../../../contexts/AuthContext';
-import { usersAPI } from '../../../services/api';
+import { profileAPI } from '../../../services/api';
 import defaultAvatar from '../../../assets/images/default-avatar.jpg';
 import './Profile.css';
 
@@ -62,46 +62,94 @@ const normalizeProfileData = (raw, fallbackUser = {}) => {
     return fallback;
   }
 
+  // First priority: extract the profile object from the response
+  const profileData = raw?.profile || raw?.data?.profile || raw;
+  
   const candidates = [
-    raw,
+    profileData,
     raw?.data,
     raw?.user,
-    raw?.profile,
     raw?.data?.user,
-    raw?.data?.profile,
     Array.isArray(raw?.results) ? raw?.results[0] : undefined,
     Array.isArray(raw?.data?.results) ? raw?.data?.results[0] : undefined,
     Array.isArray(raw) ? raw[0] : undefined,
   ];
 
   const base = candidates.find((candidate) => candidate && !Array.isArray(candidate)) ?? fallback;
+  
+  console.log('🔍 Profile Data Extracted:', profileData);
+  console.log('🔍 Base for normalization:', base);
+  console.log('🔍 Available keys in base:', Object.keys(base));
 
-  const firstName = coalesceText(
+  // Extract first_name and last_name from Profile_fullName if they don't exist separately
+  let firstName = coalesceText(
     base.first_name,
     base.First_name,
     base.firstName,
     base.User_first_name,
     base.Person_first_name,
+    base.Profile_first_name,
+    base.Profile_firstName,
     fallback.firstName,
   );
-  const lastName = coalesceText(
+  
+  let lastName = coalesceText(
     base.last_name,
     base.Last_name,
     base.lastName,
     base.User_last_name,
     base.Person_last_name,
+    base.Profile_last_name,
+    base.Profile_lastName,
     fallback.lastName,
   );
-  const fullName = coalesceText(
+  
+  // If firstName or lastName are empty, try to split Profile_fullName
+  const fullNameFromBackend = coalesceText(
     base.full_name,
     base.Full_name,
     base.Profile_fullName,
-    `${firstName} ${lastName}`,
-    fallback.fullName,
   );
+  
+  if (fullNameFromBackend && !fullNameFromBackend.includes('undefined')) {
+    if (!firstName && !lastName) {
+      // Split the full name (assuming format: "FirstName LastName" or "FirstName MiddleName LastName")
+      const nameParts = fullNameFromBackend.trim().split(/\s+/);
+      if (nameParts.length >= 2) {
+        firstName = nameParts[0];
+        lastName = nameParts.slice(1).join(' '); // Everything after first name is last name
+      } else if (nameParts.length === 1) {
+        firstName = nameParts[0];
+        lastName = '';
+      }
+    }
+  }
+  
+  // Build fullName, avoiding "undefined undefined" pattern
+  let fullName = fullNameFromBackend;
+  
+  // If fullName contains "undefined" or is invalid, reconstruct or use username
+  if (!fullName || fullName.includes('undefined') || fullName.trim() === '') {
+    if (firstName && lastName) {
+      fullName = `${firstName} ${lastName}`;
+    } else if (firstName) {
+      fullName = firstName;
+    } else if (lastName) {
+      fullName = lastName;
+    } else {
+      fullName = coalesceText(
+        base.username, 
+        base.User_username, 
+        base.Users_name, 
+        fallback.username,
+        fallback.fullName
+      );
+    }
+  }
 
   return {
-    id: coalesceValue(base.id, base.User_id, base.user_id, fallback.id),
+    id: coalesceValue(base.Profile_id, base.id, base.User_id, base.user_id, base.User_FK_ID, fallback.id),
+    profileId: coalesceValue(base.Profile_id, base.profile_id, base.id), // ID del perfil para actualizar
     roleId: coalesceValue(base.role_id, base.Role_id, fallback.roleId),
     roleName: coalesceText(base.role_name, base.Role_name, base.role, fallback.roleName),
     username: coalesceText(base.username, base.User_username, base.Users_name, fallback.username),
@@ -109,11 +157,36 @@ const normalizeProfileData = (raw, fallbackUser = {}) => {
     firstName,
     lastName,
     fullName,
-    phone: coalesceText(base.phone, base.phone_number, base.Phone_number, base.User_phone, fallback.phone),
-    documentType: coalesceText(base.document_type, base.doc_type, base.Document_type, fallback.documentType),
-    documentNumber: coalesceText(base.document_number, base.doc_number, base.Document_number, fallback.documentNumber),
+    phone: coalesceText(
+      base.phone, 
+      base.phone_number, 
+      base.Phone_number, 
+      base.User_phone, 
+      base.Profile_telephone_number,
+      fallback.phone
+    ),
+    documentType: coalesceText(
+      base.document_type, 
+      base.doc_type, 
+      base.Document_type, 
+      base.Profile_document_type,
+      fallback.documentType
+    ),
+    documentNumber: coalesceText(
+      base.document_number, 
+      base.doc_number, 
+      base.Document_number, 
+      base.Profile_document_number,
+      fallback.documentNumber
+    ),
     address: coalesceText(base.address, base.Address, base.User_address, fallback.address),
-    avatarUrl: coalesceText(base.avatar_url, base.profile_picture, base.Profile_picture, fallback.avatarUrl),
+    avatarUrl: coalesceText(
+      base.avatar_url, 
+      base.profile_picture, 
+      base.Profile_picture, 
+      base.Profile_photo,
+      fallback.avatarUrl
+    ),
     createdAt: coalesceValue(base.created_at, base.createdAt, base.User_createdAt, fallback.createdAt),
     updatedAt: coalesceValue(base.updated_at, base.updatedAt, base.User_updatedAt, fallback.updatedAt),
   };
@@ -122,11 +195,7 @@ const normalizeProfileData = (raw, fallbackUser = {}) => {
 const createProfileDefaultValues = (profile) => ({
   firstName: profile?.firstName ?? '',
   lastName: profile?.lastName ?? '',
-  email: profile?.email ?? '',
   phone: profile?.phone ?? '',
-  documentType: profile?.documentType ?? '',
-  documentNumber: profile?.documentNumber ?? '',
-  address: profile?.address ?? '',
 });
 
 const prepareFieldValue = (value) => {
@@ -137,72 +206,34 @@ const prepareFieldValue = (value) => {
   return value ?? null;
 };
 
-const assignWithAliases = (target, key, value, aliases = []) => {
-  const prepared = prepareFieldValue(value);
-  if (prepared === undefined) return;
-  target[key] = prepared;
-  aliases.forEach((alias) => {
-    target[alias] = prepared;
-  });
-};
-
-const buildUpdatePayload = (values, profile) => {
+const buildUpdatePayload = (values) => {
   const payload = {};
 
-  assignWithAliases(payload, 'first_name', values.firstName, [
-    'First_name',
-    'firstName',
-    'User_first_name',
-    'Person_first_name',
-  ]);
-  assignWithAliases(payload, 'last_name', values.lastName, [
-    'Last_name',
-    'lastName',
-    'User_last_name',
-    'Person_last_name',
-  ]);
-  assignWithAliases(payload, 'email', values.email, [
-    'Email',
-    'user_email',
-    'User_email',
-  ]);
-  assignWithAliases(payload, 'phone_number', values.phone, [
-    'Phone_number',
-    'phone',
-    'User_phone',
-  ]);
-  assignWithAliases(payload, 'document_type', values.documentType, [
-    'Document_type',
-    'doc_type',
-    'Doc_type',
-  ]);
-  assignWithAliases(payload, 'document_number', values.documentNumber, [
-    'Document_number',
-    'doc_number',
-    'Doc_number',
-  ]);
-  assignWithAliases(payload, 'address', values.address, [
-    'Address',
-    'user_address',
-    'User_address',
-  ]);
-
-  if (profile?.roleId != null) {
-    assignWithAliases(payload, 'role_id', profile.roleId, ['Role_id', 'roleId']);
+  // Concatenate first_name and last_name into full_name for backend
+  if (values.firstName !== undefined || values.lastName !== undefined) {
+    const firstName = prepareFieldValue(values.firstName) || '';
+    const lastName = prepareFieldValue(values.lastName) || '';
+    const fullName = `${firstName} ${lastName}`.trim();
+    
+    if (fullName) {
+      payload.full_name = fullName;
+    }
   }
-
-  const profileId = profile?.id ?? null;
-  if (profileId != null) {
-    assignWithAliases(payload, 'user_id', profileId, ['User_id', 'id']);
+  
+  if (values.phone !== undefined) {
+    payload.phone = prepareFieldValue(values.phone);
   }
 
   return payload;
 };
 
 const Profile = () => {
-  const { user, updateUser, changePassword } = useAuth();
+  const { user, updateUser } = useAuth();
   const userId = user?.userId ?? user?.id ?? null;
   const queryClient = useQueryClient();
+  
+  // Estado para controlar el modo de edición
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
 
   const {
     data: rawProfile,
@@ -210,7 +241,11 @@ const Profile = () => {
     error: profileError,
   } = useQuery(
     ['profile', userId],
-    () => usersAPI.getDetailById(userId),
+    async () => {
+      const response = await profileAPI.getMyProfile();
+      console.log('🔍 Profile API Response:', response);
+      return response;
+    },
     {
       enabled: Boolean(userId),
       staleTime: 1000 * 60 * 5,
@@ -221,7 +256,12 @@ const Profile = () => {
     },
   );
 
-  const profile = useMemo(() => normalizeProfileData(rawProfile, user), [rawProfile, user]);
+  const profile = useMemo(() => {
+    console.log('🔍 Raw Profile Data:', rawProfile);
+    const normalized = normalizeProfileData(rawProfile, user);
+    console.log('✅ Normalized Profile:', normalized);
+    return normalized;
+  }, [rawProfile, user]);
   const profileDefaults = useMemo(() => createProfileDefaultValues(profile), [profile]);
 
   const {
@@ -238,19 +278,44 @@ const Profile = () => {
   }, [profileDefaults, resetProfileForm]);
 
   const updateProfileMutation = useMutation(
-    (payload) => usersAPI.update(profile.id ?? userId, payload),
+    ({ profileId, payload }) => profileAPI.updateMyProfile(profileId, payload),
     {
-      onSuccess: (_, variables) => {
+      onSuccess: (response, variables) => {
+        console.log('✅ Update Response from Backend:', response);
+        console.log('✅ Variables sent:', variables);
         toast.success('Perfil actualizado correctamente');
-        queryClient.invalidateQueries(['profile', userId]);
+        
+        // Wait a bit before refetching to ensure backend has committed the changes
+        setTimeout(() => {
+          queryClient.invalidateQueries(['profile', userId]);
+        }, 500);
+        
         const nextUsername = variables?.username || profile.username || user?.username;
         if (nextUsername) {
           updateUser({ username: nextUsername });
         }
       },
       onError: (error) => {
-        console.error('Error al actualizar el perfil', error);
+        console.error('❌ Error al actualizar el perfil:', error);
+        console.error('❌ Error response:', error.response?.data);
         toast.error(error.response?.data?.message || 'No se pudo actualizar el perfil');
+      },
+    },
+  );
+
+  const changePasswordMutation = useMutation(
+    ({ currentPassword, newPassword }) => profileAPI.changePassword(currentPassword, newPassword),
+    {
+      onSuccess: (response) => {
+        console.log('✅ Password changed successfully:', response);
+        toast.success('Contraseña cambiada correctamente');
+        resetPasswordForm();
+      },
+      onError: (error) => {
+        console.error('❌ Error al cambiar la contraseña:', error);
+        console.error('❌ Error response:', error.response?.data);
+        const errorMessage = error.response?.data?.error || error.response?.data?.message || 'No se pudo cambiar la contraseña';
+        toast.error(errorMessage);
       },
     },
   );
@@ -260,7 +325,7 @@ const Profile = () => {
     handleSubmit: submitPasswordForm,
     reset: resetPasswordForm,
     watch: watchPasswordFields,
-    formState: { errors: passwordErrors, isSubmitting: passwordIsSubmitting },
+    formState: { errors: passwordErrors },
   } = useForm({
     defaultValues: {
       currentPassword: '',
@@ -270,23 +335,56 @@ const Profile = () => {
   });
 
   const onSubmitProfile = async (values) => {
-    if (!profile.id && !userId) {
-      toast.error('No se pudo identificar al usuario.');
+    if (!profile.profileId && !profile.id && !userId) {
+      toast.error('No se pudo identificar el perfil del usuario.');
       return;
     }
-    const payload = buildUpdatePayload(values, profile);
-    await updateProfileMutation.mutateAsync(payload);
+    const payload = buildUpdatePayload(values);
+    const profileId = profile.profileId || profile.id;
+    console.log('📤 Update Payload:', payload);
+    console.log('📤 Profile ID:', profileId);
+    await updateProfileMutation.mutateAsync({ profileId, payload });
+    setIsEditingProfile(false); // Salir del modo edición después de guardar
+  };
+  
+  const handleCancelEdit = () => {
+    resetProfileForm(profileDefaults); // Restaurar valores originales
+    setIsEditingProfile(false);
   };
 
   const onSubmitPassword = async (values) => {
+    // Validate that passwords are provided
+    if (!values.currentPassword || !values.newPassword) {
+      toast.error('Por favor complete todos los campos');
+      return;
+    }
+
+    // Validate that new password is different from current
     if (values.newPassword === values.currentPassword) {
       toast.error('La nueva contraseña debe ser diferente a la actual');
       return;
     }
 
-    const result = await changePassword(values.currentPassword, values.newPassword);
-    if (result?.success) {
-      resetPasswordForm();
+    // Validate that new password and confirmation match
+    if (values.newPassword !== values.confirmPassword) {
+      toast.error('Las contraseñas no coinciden');
+      return;
+    }
+
+    // Validate password strength (optional)
+    if (values.newPassword.length < 6) {
+      toast.error('La contraseña debe tener al menos 6 caracteres');
+      return;
+    }
+
+    try {
+      await changePasswordMutation.mutateAsync({
+        currentPassword: values.currentPassword,
+        newPassword: values.newPassword,
+      });
+    } catch (error) {
+      // Error is already handled by the mutation's onError
+      console.error('Password change failed:', error);
     }
   };
 
@@ -389,9 +487,21 @@ const Profile = () => {
               <div>
                 <h5 className="card-title mb-1">Información personal</h5>
                 <p className="text-muted mb-0">
-                  Actualice los datos asociados a su cuenta.
+                  {isEditingProfile 
+                    ? 'Actualice los datos asociados a su cuenta.'
+                    : 'Consulte su información personal.'}
                 </p>
               </div>
+              {!isEditingProfile && (
+                <button
+                  type="button"
+                  className="btn btn-outline-primary btn-sm"
+                  onClick={() => setIsEditingProfile(true)}
+                >
+                  <i className="bi bi-pencil me-1"></i>
+                  Editar
+                </button>
+              )}
             </div>
 
             <form onSubmit={submitProfileForm(onSubmitProfile)}>
@@ -405,8 +515,10 @@ const Profile = () => {
                     type="text"
                     className={`form-control${profileErrors.firstName ? ' is-invalid' : ''}`}
                     placeholder="Ingrese sus nombres"
-                    {...profileRegister('firstName')}
-                    disabled={updateProfileMutation.isLoading || profileIsSubmitting}
+                    {...profileRegister('firstName', {
+                      required: 'Los nombres son requeridos'
+                    })}
+                    disabled={!isEditingProfile || updateProfileMutation.isLoading || profileIsSubmitting}
                   />
                   {profileErrors.firstName && (
                     <div className="invalid-feedback">{profileErrors.firstName.message}</div>
@@ -422,33 +534,13 @@ const Profile = () => {
                     type="text"
                     className={`form-control${profileErrors.lastName ? ' is-invalid' : ''}`}
                     placeholder="Ingrese sus apellidos"
-                    {...profileRegister('lastName')}
-                    disabled={updateProfileMutation.isLoading || profileIsSubmitting}
+                    {...profileRegister('lastName', {
+                      required: 'Los apellidos son requeridos'
+                    })}
+                    disabled={!isEditingProfile || updateProfileMutation.isLoading || profileIsSubmitting}
                   />
                   {profileErrors.lastName && (
                     <div className="invalid-feedback">{profileErrors.lastName.message}</div>
-                  )}
-                </div>
-
-                <div className="col-md-6">
-                  <label htmlFor="profile-email" className="form-label">
-                    Correo electrónico
-                  </label>
-                  <input
-                    id="profile-email"
-                    type="email"
-                    className={`form-control${profileErrors.email ? ' is-invalid' : ''}`}
-                    placeholder="correo@correo.com"
-                    {...profileRegister('email', {
-                      pattern: {
-                        value: /\S+@\S+\.\S+/,
-                        message: 'Ingrese un correo electrónico válido',
-                      },
-                    })}
-                    disabled={updateProfileMutation.isLoading || profileIsSubmitting}
-                  />
-                  {profileErrors.email && (
-                    <div className="invalid-feedback">{profileErrors.email.message}</div>
                   )}
                 </div>
 
@@ -461,101 +553,58 @@ const Profile = () => {
                     type="tel"
                     className={`form-control${profileErrors.phone ? ' is-invalid' : ''}`}
                     placeholder="Ingrese su número de contacto"
-                    {...profileRegister('phone')}
-                    disabled={updateProfileMutation.isLoading || profileIsSubmitting}
+                    {...profileRegister('phone', {
+                      required: 'El teléfono es requerido',
+                      pattern: {
+                        value: /^[0-9\s\-+()]+$/,
+                        message: 'Ingrese un número de teléfono válido'
+                      }
+                    })}
+                    disabled={!isEditingProfile || updateProfileMutation.isLoading || profileIsSubmitting}
                   />
                   {profileErrors.phone && (
                     <div className="invalid-feedback">{profileErrors.phone.message}</div>
                   )}
                 </div>
-
-                <div className="col-md-6">
-                  <label htmlFor="profile-document-type" className="form-label">
-                    Tipo de documento
-                  </label>
-                  <input
-                    id="profile-document-type"
-                    type="text"
-                    className={`form-control${profileErrors.documentType ? ' is-invalid' : ''}`}
-                    placeholder="CC, CE, PAS, ..."
-                    {...profileRegister('documentType')}
-                    disabled={updateProfileMutation.isLoading || profileIsSubmitting}
-                  />
-                  {profileErrors.documentType && (
-                    <div className="invalid-feedback">{profileErrors.documentType.message}</div>
-                  )}
-                </div>
-
-                <div className="col-md-6">
-                  <label htmlFor="profile-document-number" className="form-label">
-                    Número de documento
-                  </label>
-                  <input
-                    id="profile-document-number"
-                    type="text"
-                    className={`form-control${profileErrors.documentNumber ? ' is-invalid' : ''}`}
-                    placeholder="Ingrese su documento"
-                    {...profileRegister('documentNumber')}
-                    disabled={updateProfileMutation.isLoading || profileIsSubmitting}
-                  />
-                  {profileErrors.documentNumber && (
-                    <div className="invalid-feedback">{profileErrors.documentNumber.message}</div>
-                  )}
-                </div>
-
-                <div className="col-12">
-                  <label htmlFor="profile-address" className="form-label">
-                    Dirección
-                  </label>
-                  <input
-                    id="profile-address"
-                    type="text"
-                    className={`form-control${profileErrors.address ? ' is-invalid' : ''}`}
-                    placeholder="Ingrese su dirección"
-                    {...profileRegister('address')}
-                    disabled={updateProfileMutation.isLoading || profileIsSubmitting}
-                  />
-                  {profileErrors.address && (
-                    <div className="invalid-feedback">{profileErrors.address.message}</div>
-                  )}
-                </div>
               </div>
 
-              <div className="profile-form-actions">
-                <button
-                  type="button"
-                  className="btn btn-light"
-                  onClick={() => resetProfileForm(profileDefaults)}
-                  disabled={updateProfileMutation.isLoading || profileIsSubmitting || !profileIsDirty}
-                >
-                  Restablecer
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={
-                    updateProfileMutation.isLoading ||
-                    profileIsSubmitting ||
-                    !profileIsDirty
-                  }
-                >
-                  {updateProfileMutation.isLoading || profileIsSubmitting ? (
-                    <>
-                      <span
-                        className="spinner-border spinner-border-sm me-2"
-                        role="status"
-                        aria-hidden="true"
-                      ></span>
-                      Guardando...
-                    </>
-                  ) : (
-                    <>
-                      <i className="bi bi-floppy-fill me-2"></i>
-                      Guardar cambios
-                    </>
-                  )}
-                </button>
-              </div>
+              {isEditingProfile && (
+                <div className="profile-form-actions">
+                  <button
+                    type="button"
+                    className="btn btn-light"
+                    onClick={handleCancelEdit}
+                    disabled={updateProfileMutation.isLoading || profileIsSubmitting}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={
+                      updateProfileMutation.isLoading ||
+                      profileIsSubmitting ||
+                      !profileIsDirty
+                    }
+                  >
+                    {updateProfileMutation.isLoading || profileIsSubmitting ? (
+                      <>
+                        <span
+                          className="spinner-border spinner-border-sm me-2"
+                          role="status"
+                          aria-hidden="true"
+                        ></span>
+                        Guardando...
+                      </>
+                    ) : (
+                      <>
+                        <i className="bi bi-check-lg me-1"></i>
+                        Guardar cambios
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </form>
           </div>
         </div>
@@ -586,7 +635,7 @@ const Profile = () => {
                   {...passwordRegister('currentPassword', {
                     required: 'La contraseña actual es obligatoria',
                   })}
-                  disabled={passwordIsSubmitting}
+                  disabled={changePasswordMutation.isLoading}
                 />
                 {passwordErrors.currentPassword && (
                   <div className="invalid-feedback">{passwordErrors.currentPassword.message}</div>
@@ -601,15 +650,15 @@ const Profile = () => {
                   id="profile-new-password"
                   type="password"
                   className={`form-control${passwordErrors.newPassword ? ' is-invalid' : ''}`}
-                  placeholder="Mínimo 8 caracteres"
+                  placeholder="Mínimo 6 caracteres"
                   {...passwordRegister('newPassword', {
                     required: 'Ingrese una nueva contraseña',
                     minLength: {
-                      value: 8,
-                      message: 'La contraseña debe tener al menos 8 caracteres',
+                      value: 6,
+                      message: 'La contraseña debe tener al menos 6 caracteres',
                     },
                   })}
-                  disabled={passwordIsSubmitting}
+                  disabled={changePasswordMutation.isLoading}
                 />
                 {passwordErrors.newPassword && (
                   <div className="invalid-feedback">{passwordErrors.newPassword.message}</div>
@@ -630,7 +679,7 @@ const Profile = () => {
                     validate: (value) =>
                       value === newPasswordValue || 'Las contraseñas no coinciden',
                   })}
-                  disabled={passwordIsSubmitting}
+                  disabled={changePasswordMutation.isLoading}
                 />
                 {passwordErrors.confirmPassword && (
                   <div className="invalid-feedback">{passwordErrors.confirmPassword.message}</div>
@@ -643,16 +692,16 @@ const Profile = () => {
                 type="button"
                 className="btn btn-light"
                 onClick={() => resetPasswordForm()}
-                disabled={passwordIsSubmitting}
+                disabled={changePasswordMutation.isLoading}
               >
                 Limpiar
               </button>
               <button
                 type="submit"
                 className="btn btn-outline-primary"
-                disabled={passwordIsSubmitting}
+                disabled={changePasswordMutation.isLoading}
               >
-                {passwordIsSubmitting ? (
+                {changePasswordMutation.isLoading ? (
                   <>
                     <span
                       className="spinner-border spinner-border-sm me-2"

@@ -5,8 +5,14 @@ import { pqrsAPI, ownersAPI } from '../../../services/api';
 import toast from 'react-hot-toast';
 import { DynamicModal } from '../../../components/common';
 import './PQRS.css';
+import useFeatureAccess from '../../../hooks/useFeatureAccess';
+import { useAuth } from '../../../contexts/AuthContext';
 
 const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave }) => {
+  const { roleKey } = useFeatureAccess('pqrs');
+  const { user } = useAuth();
+  const isAdminRole = roleKey === 'ADMIN';
+  const isOwnerRole = roleKey === 'OWNER';
   const { register, handleSubmit, reset, formState: { errors } } = useForm();
   const queryClient = useQueryClient();
   const [selectedFiles, setSelectedFiles] = useState([]);
@@ -65,6 +71,24 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
   console.log('Owners loading:', ownersLoading);
   console.log('Owners error:', ownersError);
   console.log('Final owners array:', owners);
+  console.log('🔍 PQRSModal - Current user:', { 
+    Owner_id: user?.Owner_id, 
+    isOwnerRole, 
+    mode,
+    show 
+  });
+
+  // Auto-select owner when creating and user is owner (after owners are loaded)
+  useEffect(() => {
+    if (show && mode === 'create' && isOwnerRole && user?.Owner_id && !ownersLoading) {
+      const ownerId = user.Owner_id.toString();
+      console.log('🔧 Setting owner_id field to:', ownerId);
+      reset((formValues) => ({
+        ...formValues,
+        owner_id: ownerId
+      }));
+    }
+  }, [show, mode, isOwnerRole, user?.Owner_id, ownersLoading, reset]);
 
   // Reset form when modal opens/closes or pqrs changes
   useEffect(() => {
@@ -79,11 +103,21 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
           priority: pqrs.PQRS_priority || 'MEDIUM'
         });
       } else {
-        // If creating new PQRS, reset form
+        // If creating new PQRS
+        // If user is owner, auto-fill their Owner_id
+        const defaultOwnerId = isOwnerRole && user?.Owner_id ? user.Owner_id.toString() : '';
+        
+        console.log('🔍 PQRSModal - Setting default owner:', {
+          isOwnerRole,
+          user_Owner_id: user?.Owner_id,
+          defaultOwnerId,
+          fullUser: user
+        });
+        
         reset({
           subject: '',
           category_id: '',
-          owner_id: '',
+          owner_id: defaultOwnerId,
           description: '',
           priority: 'MEDIUM'
         });
@@ -92,7 +126,7 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
       setShowResponseForm(false);
       setAdminResponse('');
     }
-  }, [show, pqrs, mode, reset]);
+  }, [show, pqrs, mode, reset, isOwnerRole, user]);
 
   // Handle file selection
   const handleFileChange = (e) => {
@@ -510,12 +544,13 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
             <div className="mb-3">
               <label htmlFor="pqrs-owner" className="form-label">
                 Propietario *
+                {isOwnerRole && <span className="text-muted ms-2">(Auto-asignado)</span>}
               </label>
               <select
                 id="pqrs-owner"
                 className={`form-select${errors.owner_id ? ' is-invalid' : ''}`}
                 {...register('owner_id', { required: 'El propietario es requerido' })}
-                disabled={loading}
+                disabled={loading || isOwnerRole}
               >
                 <option value="">Seleccione un propietario</option>
                 {Array.isArray(owners) && owners.length > 0 ? (

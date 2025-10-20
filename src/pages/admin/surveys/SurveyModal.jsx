@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { surveyAPI } from '../../../services/api';
 import './SurveyModal.css';
 
 const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
@@ -12,6 +13,7 @@ const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
   });
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
+  const [loadingQuestions, setLoadingQuestions] = useState(false);
 
   // Survey statuses (backend expects English values)
   const surveyStatuses = [
@@ -39,6 +41,11 @@ const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
         status: survey.status || 'draft',
         questions: survey.questions || []
       });
+      
+      // Load questions for view mode
+      if (mode === 'view' && survey.survey_id) {
+        loadQuestionsForView(survey.survey_id);
+      }
     } else if (show && mode === 'create') {
       setFormData({
         title: '',
@@ -56,6 +63,61 @@ const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
     }
     setErrors({});
   }, [show, survey, mode]);
+
+  const loadQuestionsForView = async (surveyId) => {
+    try {
+      setLoadingQuestions(true);
+      console.log('📡 Loading questions for survey:', surveyId);
+      const response = await surveyAPI.getQuestions(surveyId);
+      console.log('📡 Full API Response:', response);
+      
+      let questionsData = [];
+      if (Array.isArray(response)) {
+        questionsData = response;
+      } else if (response.data && Array.isArray(response.data)) {
+        questionsData = response.data;
+      } else if (response.questions && Array.isArray(response.questions)) {
+        questionsData = response.questions;
+      }
+      
+      // Parse options from JSON string to array
+      questionsData = questionsData.map(q => {
+        let parsedOptions = q.options;
+        
+        // If options is a string, try to parse it as JSON
+        if (typeof q.options === 'string' && q.options) {
+          try {
+            parsedOptions = JSON.parse(q.options);
+          } catch (e) {
+            console.warn('Failed to parse options for question:', q.question_id, e);
+            parsedOptions = [];
+          }
+        }
+        
+        return {
+          ...q,
+          options: parsedOptions
+        };
+      });
+      
+      console.log('✅ Questions parsed:', questionsData);
+      console.log('✅ Number of questions:', questionsData.length);
+      
+      if (questionsData.length > 0) {
+        console.log('✅ First question:', questionsData[0]);
+      }
+      
+      setFormData(prev => ({
+        ...prev,
+        questions: questionsData
+      }));
+    } catch (err) {
+      console.error('❌ Error loading questions:', err);
+      console.error('❌ Error details:', err.response?.data);
+    } finally {
+      setLoadingQuestions(false);
+    }
+  };
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -78,6 +140,42 @@ const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
       ...prev,
       questions: prev.questions.map(q => 
         q.id === questionId ? { ...q, [field]: value } : q
+      )
+    }));
+  };
+
+  const addOption = (questionId) => {
+    setFormData(prev => ({
+      ...prev,
+      questions: prev.questions.map(q => 
+        q.id === questionId 
+          ? { ...q, options: [...(q.options || []), ''] }
+          : q
+      )
+    }));
+  };
+
+  const removeOption = (questionId, optionIndex) => {
+    setFormData(prev => ({
+      ...prev,
+      questions: prev.questions.map(q => 
+        q.id === questionId 
+          ? { ...q, options: q.options.filter((_, idx) => idx !== optionIndex) }
+          : q
+      )
+    }));
+  };
+
+  const handleOptionChange = (questionId, optionIndex, value) => {
+    setFormData(prev => ({
+      ...prev,
+      questions: prev.questions.map(q => 
+        q.id === questionId 
+          ? { 
+              ...q, 
+              options: q.options.map((opt, idx) => idx === optionIndex ? value : opt) 
+            }
+          : q
       )
     }));
   };
@@ -133,22 +231,32 @@ const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
     setLoading(true);
     try {
       if (mode === 'create') {
-        // Validate that we have a question with text
-        if (!formData.questions || formData.questions.length === 0 || !formData.questions[0]?.text?.trim()) {
+        // Validate that we have at least one question with text
+        const validQuestions = formData.questions.filter(q => q.text.trim());
+        
+        if (validQuestions.length === 0) {
           setErrors({ submit: 'Debe agregar al menos una pregunta con texto' });
+          setLoading(false);
           return;
         }
 
-        // Backend expects createWithQuestions format
+        // Send all questions to backend
         const submitData = {
           title: formData.title.trim(),
+          description: formData.description?.trim() || '',
           status: formData.status,
-          question: {
-            title: formData.questions[0].text.trim(),
-            question_type_id: getQuestionTypeId(formData.questions[0].type)
-          }
+          start_date: formData.start_date || null,
+          end_date: formData.end_date || null,
+          questions: validQuestions.map(q => ({
+            title: q.text.trim(),
+            question_type_id: getQuestionTypeId(q.type),
+            options: (q.type === 'Opción Múltiple' || q.type === 'Selección Única') 
+              ? q.options.filter(opt => opt.trim()) 
+              : null
+          }))
         };
-        console.log('Sending survey data:', submitData);
+        
+        console.log('📤 Sending survey data:', submitData);
         await onSubmit(submitData);
       } else if (mode === 'edit') {
         // Backend only accepts title and status for updates
@@ -166,7 +274,80 @@ const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
     }
   };
 
-  // Helper function to map question types to IDs
+  // Helper function to map question_type_id to readable type
+  const getQuestionType = (question) => {
+    const typeMap = {
+      1: 'Pregunta Abierta',
+      2: 'Selección Única',
+      3: 'Opción Múltiple',
+      4: 'Escala'
+    };
+    return question.type || typeMap[question.question_type_id] || 'Pregunta Abierta';
+  };
+
+  // Helper function to render preview of question input
+  const renderQuestionPreview = (question) => {
+    const questionType = getQuestionType(question);
+    const questionOptions = question.options || [];
+
+    switch (questionType) {
+      case 'Pregunta Abierta':
+        return (
+          <textarea
+            className="form-control"
+            rows="3"
+            placeholder="Respuesta abierta..."
+            disabled
+          />
+        );
+
+      case 'Selección Única':
+        return (
+          <div className="question-options">
+            {questionOptions.map((option, idx) => (
+              <div key={idx} className="form-check">
+                <input className="form-check-input" type="radio" disabled />
+                <label className="form-check-label">{option}</label>
+              </div>
+            ))}
+          </div>
+        );
+
+      case 'Opción Múltiple':
+        return (
+          <div className="question-options">
+            {questionOptions.map((option, idx) => (
+              <div key={idx} className="form-check">
+                <input className="form-check-input" type="checkbox" disabled />
+                <label className="form-check-label">{option}</label>
+              </div>
+            ))}
+          </div>
+        );
+
+      case 'Escala':
+        return (
+          <div className="scale-input">
+            <input
+              type="range"
+              className="form-range"
+              min="1"
+              max="5"
+              defaultValue="3"
+              disabled
+            />
+            <div className="d-flex justify-content-between text-muted small">
+              <span>1 - Muy malo</span>
+              <span>3</span>
+              <span>5 - Excelente</span>
+            </div>
+          </div>
+        );
+
+      default:
+        return null;
+    }
+  };
   const getQuestionTypeId = (questionType) => {
     const typeMap = {
       'Pregunta Abierta': 1, // text
@@ -240,62 +421,46 @@ const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
             <div className="survey-preview">
               <div className="survey-header-info">
                 <h3>{survey?.title}</h3>
-                <p className="survey-description">{survey?.description || 'Encuesta trimestral sobre la satisfacción general de los residentes.'}</p>
+                {survey?.description && (
+                  <p className="survey-description">{survey.description}</p>
+                )}
               </div>
               
-              <div className="survey-questions">
-                <div className="question-preview">
-                  <div className="question-header">
-                    <span className="question-number">Pregunta #1</span>
-                    <button className="btn btn-sm btn-outline-primary">
-                      <i className="bi bi-pencil me-1"></i>
-                      Editar
-                    </button>
-                  </div>
-                  <div className="question-content">
-                    <p className="question-text">¿Cómo calificaría el servicio general?</p>
-                    <div className="question-input">
-                      <input 
-                        type="text" 
-                        className="form-control" 
-                        placeholder="Respuesta"
-                        disabled
-                      />
-                    </div>
+              {loadingQuestions ? (
+                <div className="text-center py-4">
+                  <div className="spinner-border text-primary" role="status">
+                    <span className="visually-hidden">Cargando preguntas...</span>
                   </div>
                 </div>
-
-                <div className="question-preview">
-                  <div className="question-header">
-                    <span className="question-number">Pregunta #2</span>
-                    <button className="btn btn-sm btn-outline-primary">
-                      <i className="bi bi-pencil me-1"></i>
-                      Editar
-                    </button>
-                  </div>
-                  <div className="question-content">
-                    <p className="question-text">¿Qué servicios utiliza con más frecuencia?</p>
-                    <div className="question-options">
-                      <div className="form-check">
-                        <input className="form-check-input" type="checkbox" disabled />
-                        <label className="form-check-label">Piscina</label>
-                      </div>
-                      <div className="form-check">
-                        <input className="form-check-input" type="checkbox" disabled />
-                        <label className="form-check-label">Gimnasio</label>
-                      </div>
-                      <div className="form-check">
-                        <input className="form-check-input" type="checkbox" disabled />
-                        <label className="form-check-label">Parqueadero</label>
-                      </div>
-                      <div className="form-check">
-                        <input className="form-check-input" type="checkbox" disabled />
-                        <label className="form-check-label">Seguridad</label>
-                      </div>
-                    </div>
-                  </div>
+              ) : formData.questions.length === 0 ? (
+                <div className="alert alert-warning">
+                  <i className="bi bi-info-circle me-2"></i>
+                  Esta encuesta no tiene preguntas configuradas.
                 </div>
-              </div>
+              ) : (
+                <div className="survey-questions">
+                  {formData.questions.map((question, index) => {
+                    const questionId = question.question_id || question.id;
+                    const questionText = question.title || question.text || 'Sin título';
+                    const questionType = getQuestionType(question);
+                    
+                    return (
+                      <div key={questionId} className="question-preview">
+                        <div className="question-header">
+                          <span className="question-number">Pregunta #{index + 1}</span>
+                          <span className="badge bg-secondary">{questionType}</span>
+                        </div>
+                        <div className="question-content">
+                          <p className="question-text">{questionText}</p>
+                          <div className="question-input">
+                            {renderQuestionPreview(question)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -365,7 +530,15 @@ const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
                         <select
                           className="form-select"
                           value={question.type}
-                          onChange={(e) => handleQuestionChange(question.id, 'type', e.target.value)}
+                          onChange={(e) => {
+                            const newType = e.target.value;
+                            handleQuestionChange(question.id, 'type', newType);
+                            // Initialize options array if switching to multiple choice types
+                            if ((newType === 'Opción Múltiple' || newType === 'Selección Única') && 
+                                (!question.options || question.options.length === 0)) {
+                              handleQuestionChange(question.id, 'options', ['', '']);
+                            }
+                          }}
                         >
                           {questionTypes.map(type => (
                             <option key={type.value} value={type.value}>
@@ -388,6 +561,41 @@ const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
                           <div className="invalid-feedback">{errors[`question_${question.id}`]}</div>
                         )}
                       </div>
+
+                      {/* Options for Multiple Choice and Single Selection */}
+                      {(question.type === 'Opción Múltiple' || question.type === 'Selección Única') && (
+                        <div className="form-group">
+                          <label className="form-label">Opciones</label>
+                          {(question.options || []).map((option, optIdx) => (
+                            <div key={optIdx} className="input-group mb-2">
+                              <input
+                                type="text"
+                                className="form-control"
+                                value={option}
+                                onChange={(e) => handleOptionChange(question.id, optIdx, e.target.value)}
+                                placeholder={`Opción ${optIdx + 1}`}
+                              />
+                              {question.options.length > 2 && (
+                                <button
+                                  type="button"
+                                  className="btn btn-outline-danger"
+                                  onClick={() => removeOption(question.id, optIdx)}
+                                >
+                                  <i className="bi bi-x"></i>
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-secondary"
+                            onClick={() => addOption(question.id)}
+                          >
+                            <i className="bi bi-plus me-1"></i>
+                            Agregar opción
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
 

@@ -1,15 +1,21 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "react-query";
 import { pqrsAPI, pqrsCategoriesAPI } from "../../../services/api";
 import toast from "react-hot-toast";
 import Swal from "sweetalert2";
 import PQRSModal from "./PQRSModal";
 import "./PQRS.css";
+import useFeatureAccess from "../../../hooks/useFeatureAccess";
+import { useAuth } from "../../../contexts/AuthContext";
 
 const PQRS = () => {
-  const [pqrsList, setPqrsList] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const { can: pqrsCan, roleKey } = useFeatureAccess("pqrs");
+  const { user } = useAuth();
+  const canView = pqrsCan.canView;
+  const isAdminRole = roleKey === "ADMIN";
+  const isOwnerRole = roleKey === "OWNER";
+  const queryClient = useQueryClient();
+
   const [statusFilter, setStatusFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
 
@@ -18,39 +24,84 @@ const PQRS = () => {
   const [modalMode, setModalMode] = useState("create"); // 'create', 'edit', 'view'
   const [selectedPQRS, setSelectedPQRS] = useState(null);
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  // Fetch PQRS data - use different endpoint based on role
+  const {
+    data: pqrsResponse,
+    isLoading,
+    error,
+  } = useQuery(
+    ["pqrs", user?.Owner_id, user?.userId],
+    async () => {
+      // If owner role, fetch only their PQRS
+      if (isOwnerRole && !isAdminRole) {
+        // IMPORTANT: Use Owner_id from token, NOT userId
+        const ownerId = user?.Owner_id || user?.ownerId;
+        console.log("🔍 Fetching PQRS for owner ID:", ownerId);
+        console.log("🔍 User object:", {
+          userId: user?.userId,
+          Owner_id: user?.Owner_id,
+        });
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      setError(null);
+        if (!ownerId) {
+          console.error("❌ Owner ID not found in user object:", user);
+          throw new Error("Owner ID not found in token");
+        }
 
-      const [pqrsRes, categoriesRes] = await Promise.all([
-        pqrsAPI.getAll(),
-        pqrsCategoriesAPI.getAll(),
-      ]);
+        const response = await pqrsAPI.getByOwner(ownerId);
+        console.log("✅ PQRS response for owner:", response);
+        return response;
+      }
 
-      console.log("PQRS API Response:", pqrsRes);
-      console.log("Categories API Response:", categoriesRes);
-
-      // Handle PQRS data
-      const pqrsData = pqrsRes?.data || pqrsRes?.pqrs || pqrsRes || [];
-      setPqrsList(Array.isArray(pqrsData) ? pqrsData : []);
-
-      // Handle categories data
-      const categoriesData =
-        categoriesRes?.categories || categoriesRes?.data || categoriesRes || [];
-      setCategories(Array.isArray(categoriesData) ? categoriesData : []);
-    } catch (error) {
-      console.error("Error loading data:", error);
-      setError("Error al cargar los datos: " + error.message);
-      toast.error("Error al cargar los datos");
-    } finally {
-      setLoading(false);
+      // If admin, fetch all PQRS
+      console.log("👑 Fetching all PQRS (admin)");
+      return await pqrsAPI.getAll();
+    },
+    {
+      enabled: Boolean(canView && (isAdminRole || (isOwnerRole && user?.Owner_id))),
+      onSuccess: (response) => {
+        console.log("📋 PQRS data received:", response?.data);
+      },
+      onError: (err) => {
+        console.error("❌ Error fetching PQRS:", err);
+        console.error("❌ Error details:", err.response?.data);
+      },
     }
-  };
+  );
+
+  // Fetch categories
+  const { data: categoriesResponse } = useQuery(
+    "pqrsCategories",
+    async () => {
+      const response = await pqrsCategoriesAPI.getAll();
+      return response;
+    },
+    {
+      enabled: canView,
+    }
+  );
+
+  // Extract data from responses
+  const pqrsData = pqrsResponse?.data || pqrsResponse?.pqrs || pqrsResponse || [];
+  const pqrsList = Array.isArray(pqrsData) ? pqrsData : [];
+
+  const categoriesData =
+    categoriesResponse?.categories ||
+    categoriesResponse?.data ||
+    categoriesResponse ||
+    [];
+  const categories = Array.isArray(categoriesData) ? categoriesData : [];
+
+  // Delete mutation
+  const deleteMutation = useMutation((id) => pqrsAPI.delete(id), {
+    onSuccess: () => {
+      queryClient.invalidateQueries("pqrs");
+      toast.success("PQRS eliminado exitosamente");
+    },
+    onError: (error) => {
+      console.error("Error deleting PQRS:", error);
+      toast.error("Error al eliminar PQRS: " + error.message);
+    },
+  });
 
   const handleCreate = () => {
     setSelectedPQRS(null);
@@ -59,6 +110,11 @@ const PQRS = () => {
   };
 
   const handleEdit = (pqrs) => {
+    // Only admin can edit, owner can only view their own
+    if (!isAdminRole) {
+      toast.error("Solo los administradores pueden editar PQRS");
+      return;
+    }
     setSelectedPQRS(pqrs);
     setModalMode("edit");
     setShowModal(true);
@@ -71,6 +127,12 @@ const PQRS = () => {
   };
 
   const handleDelete = async (pqrs) => {
+    // Only admin can delete
+    if (!isAdminRole) {
+      toast.error("Solo los administradores pueden eliminar PQRS");
+      return;
+    }
+
     const result = await Swal.fire({
       title: "¿Está seguro?",
       text: `¿Desea eliminar el PQRS "${pqrs.PQRS_subject}"?`,
@@ -83,18 +145,32 @@ const PQRS = () => {
     });
 
     if (result.isConfirmed) {
-      try {
-        await pqrsAPI.delete(pqrs.PQRS_id);
-        toast.success("PQRS eliminado exitosamente");
-        await loadData();
-      } catch (error) {
-        console.error("Error deleting PQRS:", error);
-        toast.error("Error al eliminar PQRS: " + error.message);
-      }
+      deleteMutation.mutate(pqrs.PQRS_id);
     }
   };
 
+  // Update status mutation
+  const updateStatusMutation = useMutation(
+    ({ id, data }) => pqrsAPI.updateStatus(id, data),
+    {
+      onSuccess: () => {
+        queryClient.invalidateQueries("pqrs");
+        toast.success("Estado actualizado exitosamente");
+      },
+      onError: (error) => {
+        console.error("Error updating status:", error);
+        toast.error("Error al actualizar estado: " + error.message);
+      },
+    }
+  );
+
   const handleUpdateStatus = (pqrs) => {
+    // Only admin can update status
+    if (!isAdminRole) {
+      toast.error("Solo los administradores pueden actualizar el estado");
+      return;
+    }
+
     const statusOptions = {
       1: "Pendiente",
       2: "En proceso",
@@ -123,7 +199,7 @@ const PQRS = () => {
         </div>
         <div class="mb-3">
           <label for="admin-response" class="form-label">Respuesta del Administrador:</label>
-          <textarea id="admin-response" class="form-control" rows="3" placeholder="Ingrese una respuesta o comentario..."></textarea>
+          <textarea id="admin-response" class="form-control" rows="3" placeholder="Ingrese una respuesta o comentario...">${pqrs.admin_response || ""}</textarea>
         </div>
       `,
       showCancelButton: true,
@@ -140,15 +216,15 @@ const PQRS = () => {
         }
 
         try {
-          await pqrsAPI.updateStatus(pqrs.PQRS_id, {
-            status_id: parseInt(statusId),
-            admin_response: adminResponse || "",
+          await updateStatusMutation.mutateAsync({
+            id: pqrs.PQRS_id,
+            data: {
+              status_id: parseInt(statusId),
+              admin_response: adminResponse || "",
+            },
           });
-          toast.success("Estado actualizado exitosamente");
-          await loadData();
         } catch (error) {
-          console.error("Error updating status:", error);
-          toast.error("Error al actualizar estado: " + error.message);
+          Swal.showValidationMessage(`Error: ${error.message}`);
         }
       },
     });
@@ -161,7 +237,7 @@ const PQRS = () => {
 
   const handleModalSave = async () => {
     setShowModal(false);
-    await loadData();
+    queryClient.invalidateQueries("pqrs");
   };
 
   // Filter PQRS by status and category
@@ -225,7 +301,7 @@ const PQRS = () => {
       .length;
   };
 
-  if (loading) {
+  if (isLoading) {
     return (
       <div className="container-fluid p-4">
         <div
@@ -244,8 +320,11 @@ const PQRS = () => {
     return (
       <div className="container-fluid p-4">
         <div className="alert alert-danger" role="alert">
-          {error}
-          <button className="btn btn-outline-danger ms-2" onClick={loadData}>
+          {error.message || "Error al cargar los datos"}
+          <button
+            className="btn btn-outline-danger ms-2"
+            onClick={() => queryClient.invalidateQueries("pqrs")}
+          >
             Reintentar
           </button>
         </div>
@@ -258,11 +337,21 @@ const PQRS = () => {
   return (
     <div className="container-fluid p-4">
       <div className="d-flex justify-content-between align-items-center mb-4">
-        <h2>Gestión de PQRS</h2>
-        <button className="btn btn-primary" onClick={handleCreate}>
-          <i className="bi bi-plus me-2"></i>
-          Crear PQRS
-        </button>
+        <div>
+          <h2>{isAdminRole ? "Gestión de PQRS" : "Mis PQRS"}</h2>
+          <p className="text-muted mb-0">
+            {isAdminRole
+              ? "Administra todas las Peticiones, Quejas, Reclamos y Sugerencias"
+              : "Crea y consulta tus Peticiones, Quejas, Reclamos y Sugerencias"}
+          </p>
+        </div>
+        {/* Only owners can create PQRS */}
+        {isOwnerRole && (
+          <button className="btn btn-primary" onClick={handleCreate}>
+            <i className="bi bi-plus me-2"></i>
+            Crear PQRS
+          </button>
+        )}
       </div>
 
       <div className="card">
@@ -339,6 +428,8 @@ const PQRS = () => {
                         <p className="text-muted mt-2">
                           {statusFilter !== "all" || categoryFilter !== "all"
                             ? "No hay PQRS que coincidan con los filtros seleccionados"
+                            : isOwnerRole && !isAdminRole
+                            ? "No has creado ningún PQRS aún. ¡Crea tu primer PQRS usando el botón de arriba!"
                             : "No hay PQRS registrados"}
                         </p>
                       </div>
@@ -412,6 +503,7 @@ const PQRS = () => {
                       </td>
                       <td>
                         <div className="btn-group">
+                          {/* View button - both roles can view */}
                           <button
                             className="btn btn-sm btn-outline-primary"
                             onClick={() => handleView(pqrs)}
@@ -419,27 +511,46 @@ const PQRS = () => {
                           >
                             <i className="bi bi-eye"></i>
                           </button>
-                          <button
-                            className="btn btn-sm btn-outline-success"
-                            onClick={() => handleUpdateStatus(pqrs)}
-                            title="Actualizar estado"
-                          >
-                            <i className="bi bi-arrow-clockwise"></i>
-                          </button>
-                          <button
-                            className="btn btn-sm btn-outline-warning"
-                            onClick={() => handleEdit(pqrs)}
-                            title="Editar"
-                          >
-                            <i className="bi bi-pencil"></i>
-                          </button>
-                          <button
-                            className="btn btn-sm btn-outline-danger"
-                            onClick={() => handleDelete(pqrs)}
-                            title="Eliminar"
-                          >
-                            <i className="bi bi-trash"></i>
-                          </button>
+
+                          {/* Admin-only actions */}
+                          {isAdminRole && (
+                            <>
+                              <button
+                                className="btn btn-sm btn-outline-success"
+                                onClick={() => handleUpdateStatus(pqrs)}
+                                title="Responder / Actualizar estado"
+                              >
+                                <i className="bi bi-reply me-1"></i>
+                                Responder
+                              </button>
+                              <button
+                                className="btn btn-sm btn-outline-warning"
+                                onClick={() => handleEdit(pqrs)}
+                                title="Editar"
+                              >
+                                <i className="bi bi-pencil"></i>
+                              </button>
+                              <button
+                                className="btn btn-sm btn-outline-danger"
+                                onClick={() => handleDelete(pqrs)}
+                                title="Eliminar"
+                              >
+                                <i className="bi bi-trash"></i>
+                              </button>
+                            </>
+                          )}
+
+                          {/* Owner can see status update button but disabled if not admin */}
+                          {isOwnerRole && !isAdminRole && (
+                            <button
+                              className="btn btn-sm btn-outline-secondary"
+                              disabled
+                              title="Solo el administrador puede responder"
+                            >
+                              <i className="bi bi-clock-history me-1"></i>
+                              En proceso
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

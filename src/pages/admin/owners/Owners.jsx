@@ -7,6 +7,29 @@ import OwnerModal from "./OwnerModal";
 import "./Owners.css";
 import useArrayQuery from "../../../hooks/useArrayQuery";
 
+// Safely extract a human-friendly message from server errors
+const extractErrorMessage = (err) => {
+  if (!err) return 'Error desconocido';
+  const data = err.response?.data;
+  // If backend sent a simple string
+  if (typeof data === 'string') return data;
+  // If backend sent an object with message or error fields
+  if (data && typeof data === 'object') {
+    if (typeof data.message === 'string' && data.message.trim()) return data.message;
+    if (typeof data.error === 'string' && data.error.trim()) return data.error;
+    try {
+      return JSON.stringify(data);
+    } catch (e) {
+      console.error("Error stringifying error data:", e);
+
+      // fallback
+      return String(data);
+    }
+  }
+  // Fallbacks
+  return err.message || String(err);
+};
+
 const Owners = () => {
   const [showModal, setShowModal] = useState(false);
   const [editingOwner, setEditingOwner] = useState(null);
@@ -228,10 +251,9 @@ const Owners = () => {
       setShowModal(false);
     },
     onError: (error) => {
-      console.error("Create Owner Error:", error);
-      toast.error(
-        error.response?.data?.message || "Error al crear propietario"
-      );
+      // Log full response when available for easier debugging
+      console.error("Create Owner Error:", error, error.response?.data);
+      toast.error(extractErrorMessage(error));
     },
   });
 
@@ -245,10 +267,8 @@ const Owners = () => {
         setEditingOwner(null);
       },
       onError: (error) => {
-        console.error("Update Owner Error:", error);
-        toast.error(
-          error.response?.data?.message || "Error al actualizar propietario"
-        );
+        console.error("Update Owner Error:", error, error.response?.data);
+        toast.error(extractErrorMessage(error));
       },
     }
   );
@@ -259,10 +279,8 @@ const Owners = () => {
       toast.success("Propietario eliminado exitosamente");
     },
     onError: (error) => {
-      console.error("Delete Owner Error:", error);
-      toast.error(
-        error.response?.data?.message || "Error al eliminar propietario"
-      );
+      console.error("Delete Owner Error:", error, error.response?.data);
+      toast.error(extractErrorMessage(error));
     },
   });
 
@@ -292,7 +310,7 @@ const Owners = () => {
           </p>
         </div>
         <button
-          className="btn btn-primary"
+          className="btn btn-outline-primary"
           onClick={handleCreate}
           disabled={isLoading}
         >
