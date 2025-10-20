@@ -201,7 +201,7 @@ const Guards = () => {
       <div className="page-header">
         <div className="header-content">
           <h1>Gestión de Vigilantes</h1>
-          <p>Administre el personal de seguridad del conjunto</p>
+          <p className="text-muted">Administre el personal de seguridad del conjunto</p>
         </div>
         <button
           className="btn btn-outline-primary"

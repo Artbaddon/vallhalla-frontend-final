@@ -68,6 +68,13 @@ const OwnerModal = ({
       return;
     }
 
+    // Debug logs to see what data we're receiving
+    if (import.meta.env.DEV && owner) {
+      console.log('🔍 OwnerModal Debug - Owner object:', owner);
+      console.log('🔍 Available towers:', towers);
+      console.log('🔍 Available apartments:', apartments);
+    }
+
     const normalizeDate = (value) => {
       if (!value) return '';
       const date = new Date(value);
@@ -81,18 +88,39 @@ const OwnerModal = ({
 
     const resolveTowerValue = () => {
       if (!owner) return '';
-      if (owner.towerId != null) {
-        const idString = String(owner.towerId);
+      
+      // Try all possible property names for tower ID
+      const towerId = owner.towerId ?? owner.tower_id ?? owner.Tower_FK_ID ?? owner.Tower_id;
+      
+      if (towerId != null) {
+        const idString = String(towerId);
         const towerById = towers.find(
           (tower) => tower.id != null && String(tower.id) === idString,
         );
-        return towerById?.value ?? idString;
+        if (towerById) {
+          if (import.meta.env.DEV) {
+            console.log('✅ Tower matched by ID:', idString, '→', towerById.value);
+          }
+          return towerById.value;
+        }
       }
-      if (owner.tower) {
+      
+      // Try matching by name
+      const towerName = owner.tower ?? owner.Tower_name ?? owner.towerName;
+      if (towerName) {
         const towerByName = towers.find(
-          (tower) => tower.name?.toLowerCase() === owner.tower?.toLowerCase(),
+          (tower) => tower.name?.toLowerCase() === String(towerName).toLowerCase(),
         );
-        return towerByName?.value ?? owner.tower;
+        if (towerByName) {
+          if (import.meta.env.DEV) {
+            console.log('✅ Tower matched by name:', towerName, '→', towerByName.value);
+          }
+          return towerByName.value;
+        }
+      }
+      
+      if (import.meta.env.DEV) {
+        console.log('❌ Tower not resolved. towerId:', towerId, 'towerName:', towerName);
       }
       return '';
     };
@@ -101,24 +129,48 @@ const OwnerModal = ({
 
     const resolveApartmentValue = (towerValue) => {
       if (!owner) return '';
-      if (owner.apartmentId != null) {
-        const idString = String(owner.apartmentId);
+      
+      // Try all possible property names for apartment ID
+      const apartmentId = owner.apartmentId ?? owner.apartment_id ?? owner.Apartment_FK_ID ?? owner.Apartment_id;
+      
+      if (apartmentId != null) {
+        const idString = String(apartmentId);
         const apartmentById = apartments.find(
           (apartment) => apartment.id != null && String(apartment.id) === idString,
         );
-        return apartmentById?.value ?? idString;
+        if (apartmentById) {
+          // Verify it belongs to the selected tower if tower is set
+          if (!towerValue || !apartmentById.towerValue || apartmentById.towerValue === towerValue) {
+            if (import.meta.env.DEV) {
+              console.log('✅ Apartment matched by ID:', idString, '→', apartmentById.value);
+            }
+            return apartmentById.value;
+          }
+        }
       }
-      if (owner.apartment) {
+      
+      // Try matching by number
+      const apartmentNumber = owner.apartment ?? owner.Apartment_number ?? owner.apartmentNumber;
+      if (apartmentNumber) {
         const apartmentByNumber = apartments.find((apartment) => {
           if (!apartment?.number) return false;
           const matchesNumber =
-            apartment.number.toString().toLowerCase() ===
-            owner.apartment.toString().toLowerCase();
+            String(apartment.number).toLowerCase() ===
+            String(apartmentNumber).toLowerCase();
           if (!matchesNumber) return false;
           if (!towerValue) return true;
           return !apartment.towerValue || apartment.towerValue === towerValue;
         });
-        return apartmentByNumber?.value ?? '';
+        if (apartmentByNumber) {
+          if (import.meta.env.DEV) {
+            console.log('✅ Apartment matched by number:', apartmentNumber, '→', apartmentByNumber.value);
+          }
+          return apartmentByNumber.value;
+        }
+      }
+      
+      if (import.meta.env.DEV) {
+        console.log('❌ Apartment not resolved. apartmentId:', apartmentId, 'apartmentNumber:', apartmentNumber);
       }
       return '';
     };
@@ -187,13 +239,12 @@ const OwnerModal = ({
     const selectedApartment = apartments.find(
       (apartment) => apartment?.value === data.apartment_id,
     );
-
-    const formattedData = {
+    // Build payload and omit null/empty fields so backend validators don't reject them
+    const payload = {
       username: data.username,
-      password: data.password,
       user_status_id: parseInt(data.user_status_id, 10) || 1,
       role_id: parseInt(data.role_id, 10) || 2,
-      is_tenant: data.is_tenant ? 1 : 0,
+      is_tenant: Boolean(data.is_tenant),
       birth_date: data.birth_date,
       first_name: data.first_name,
       last_name: data.last_name,
@@ -201,14 +252,31 @@ const OwnerModal = ({
       document_number: data.document_number,
       email: data.email,
       phone: data.phone,
-      tower_id: selectedTower?.id ?? null,
-      tower: selectedTower?.name ?? null,
-      apartment_id: selectedApartment?.id ?? null,
-      apartment: selectedApartment?.number ?? null,
-      photo_url: null,
     };
 
-    onSubmit(formattedData);
+    // Only include password when provided (leave out to keep current password on update)
+    if (data.password) {
+      payload.password = data.password;
+    }
+
+    if (selectedTower && selectedTower.id != null) {
+      payload.tower_id = selectedTower.id;
+      payload.tower = selectedTower.name;
+    }
+
+    if (selectedApartment && selectedApartment.id != null) {
+      payload.apartment_id = selectedApartment.id;
+      payload.apartment = selectedApartment.number;
+    }
+
+    // photo_url omitted when null/empty
+
+    // Debug: log payload (will appear in browser console)
+    if (import.meta.env.DEV) {
+      console.debug('Owner payload before submit:', payload);
+    }
+
+    onSubmit(payload);
   };
 
   return (

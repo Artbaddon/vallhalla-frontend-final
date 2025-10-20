@@ -233,6 +233,28 @@ export const authAPI = {
 };
 
 /**
+ * API service for profile
+ * User profile management endpoints
+ */
+export const profileAPI = {
+  getMyProfile: async () => {
+    const response = await api.get("/profile/me");
+    return response.data;
+  },
+  updateMyProfile: async (profileId, data) => {
+    const response = await api.put(`/profile/${profileId}`, data);
+    return response.data;
+  },
+  changePassword: async (currentPassword, newPassword) => {
+    const response = await api.post("/auth/change-password", {
+      currentPassword,
+      newPassword,
+    });
+    return response.data;
+  },
+};
+
+/**
  * API service for users
  * Based on Postman collection endpoints
  */
@@ -519,6 +541,10 @@ export const parkingAPI = {
     const response = await api.post("/parking", data);
     return response.data;
   },
+  assign: async (data) => {
+    const response = await api.post("/parking/assign", data);
+    return response.data;
+  },
   assignVehicle: async (parkingId, vehicleTypeId) => {
     const response = await api.post("/parking/assign-vehicle", {
       parkingId,
@@ -799,12 +825,37 @@ export const surveyAPI = {
     return response.data;
   },
   getQuestions: async (id) => {
-    const response = await api.get(`/surveys/${id}/questions`);
+    // Correct endpoint: /questions/survey/:id
+    const response = await api.get(`/questions/survey/${id}`);
     return response.data;
   },
-  submitAnswer: async (id, answers) => {
-    const response = await api.post(`/surveys/${id}/answers`, { answers });
+  createQuestion: async (data) => {
+    const response = await api.post("/questions", data);
     return response.data;
+  },
+  submitAnswer: async (answers) => {
+    // Endpoint: POST /answers
+    // Backend expects INDIVIDUAL requests for each answer
+    // Format: {survey_id, question_id, user_id, value}
+    console.log('📡 Sending answers to backend (one by one):', answers);
+    
+    const results = [];
+    
+    // Send each answer individually
+    for (const answer of answers) {
+      console.log('📤 Sending individual answer:', answer);
+      try {
+        const response = await api.post("/answers", answer);
+        console.log('✅ Answer saved:', response.data);
+        results.push(response.data);
+      } catch (error) {
+        console.error('❌ Error saving answer:', answer, error.response?.data);
+        throw error; // Stop on first error
+      }
+    }
+    
+    console.log('✅ All answers submitted successfully!');
+    return { success: true, results };
   },
   getMyAnsweredSurveys: async () => {
     const response = await api.get("/surveys/my-answered");
@@ -815,8 +866,28 @@ export const surveyAPI = {
     return response.data;
   },
   getStats: async (id) => {
-    const response = await api.get(`/surveys/${id}/stats`);
+    // Correct endpoint: /answers/survey/:id
+    const response = await api.get(`/answers/survey/${id}`);
     return response.data;
+  },
+  checkIfAnswered: async (surveyId) => {
+    // Check if current user has already answered this survey
+    const response = await api.get(`/answers/survey/${surveyId}`);
+    const answers = response.data || response || [];
+    
+    // Get current user from localStorage or context
+    const authData = localStorage.getItem('auth');
+    if (!authData) return false;
+    
+    const user = JSON.parse(authData).user;
+    if (!user) return false;
+    
+    // Check if any answer belongs to current user
+    const userAnswers = Array.isArray(answers) 
+      ? answers.filter(a => a.user_id === user.User_id || a.user_id === user.id)
+      : [];
+    
+    return userAnswers.length > 0;
   },
   createWithQuestions: async (data) => {
     const response = await api.post("/surveys/with-questions", data);

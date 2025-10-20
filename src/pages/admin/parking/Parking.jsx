@@ -1,13 +1,25 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { parkingAPI, vehicleTypesAPI, ownersAPI } from '../../../services/api';
+import React, { useEffect, useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from 'react-query';
+import { parkingAPI, vehicleTypesAPI, ownersAPI, paymentsAPI } from '../../../services/api';
+import toast from 'react-hot-toast';
+import Swal from 'sweetalert2';
 import useFeatureAccess from '../../../hooks/useFeatureAccess';
+import { useAuth } from '../../../contexts/AuthContext';
 import ParkingModal from './ParkingModal';
 import './Parking.css';
 
 // Assignment Modal Component
-const AssignModal = ({ show, parking, owners, onClose, onSubmit }) => {
+const AssignModal = ({ show, parking, owners, vehicleTypes, onClose, onSubmit }) => {
   const [selectedOwnerId, setSelectedOwnerId] = useState('');
+  const [selectedVehicleTypeId, setSelectedVehicleTypeId] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // Initialize vehicle type from parking if available
+  useEffect(() => {
+    if (parking?.Vehicle_type_ID_FK) {
+      setSelectedVehicleTypeId(parking.Vehicle_type_ID_FK.toString());
+    }
+  }, [parking]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -15,10 +27,14 @@ const AssignModal = ({ show, parking, owners, onClose, onSubmit }) => {
       alert('Por favor seleccione un propietario');
       return;
     }
+    if (!selectedVehicleTypeId) {
+      alert('Por favor seleccione un tipo de vehículo');
+      return;
+    }
 
     setLoading(true);
     try {
-      await onSubmit(selectedOwnerId);
+      await onSubmit(selectedOwnerId, selectedVehicleTypeId);
     } catch (error) {
       console.error('Error in assignment:', error);
     } finally {
@@ -29,6 +45,7 @@ const AssignModal = ({ show, parking, owners, onClose, onSubmit }) => {
   const handleClose = () => {
     if (!loading) {
       setSelectedOwnerId('');
+      setSelectedVehicleTypeId('');
       onClose();
     }
   };
@@ -73,6 +90,27 @@ const AssignModal = ({ show, parking, owners, onClose, onSubmit }) => {
                 ))}
               </select>
             </div>
+
+            <div className="form-group">
+              <label htmlFor="vehicle-type-select" className="form-label">
+                Tipo de Vehículo <span className="required">*</span>
+              </label>
+              <select
+                id="vehicle-type-select"
+                className="form-select"
+                value={selectedVehicleTypeId}
+                onChange={(e) => setSelectedVehicleTypeId(e.target.value)}
+                disabled={loading}
+                required
+              >
+                <option value="">Seleccionar tipo de vehículo...</option>
+                {vehicleTypes.map(type => (
+                  <option key={type.Vehicle_type_id} value={type.Vehicle_type_id}>
+                    {type.Vehicle_type_name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="modal-footer">
@@ -87,7 +125,7 @@ const AssignModal = ({ show, parking, owners, onClose, onSubmit }) => {
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={loading || !selectedOwnerId}
+              disabled={loading || !selectedOwnerId || !selectedVehicleTypeId}
             >
               {loading ? (
                 <>
@@ -109,66 +147,125 @@ const AssignModal = ({ show, parking, owners, onClose, onSubmit }) => {
 };
 
 const Parking = () => {
-  const { can: parkingCan } = useFeatureAccess('parking');
+  const { can: parkingCan, roleKey } = useFeatureAccess('parking');
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  
+  const canView = parkingCan.canView;
   const canCreate = parkingCan.canCreate;
   const canEdit = parkingCan.canEdit;
   const canDelete = parkingCan.canDelete;
-  const canAssign = canEdit || canCreate;
+  const isAdminRole = roleKey === 'ADMIN';
+  const isOwnerRole = roleKey === 'OWNER';
+  const isSecurityRole = roleKey === 'SECURITY';
 
-  const [parkingSpots, setParkingSpots] = useState([]);
-  const [vehicleTypes, setVehicleTypes] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [editingParking, setEditingParking] = useState(null);
   const [modalMode, setModalMode] = useState('create');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
-  const [owners, setOwners] = useState([]);
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [assigningParking, setAssigningParking] = useState(null);
 
-  const loadData = useCallback(async () => {
-    try {
-      setLoading(true);
-      const requests = [parkingAPI.getAll(), vehicleTypesAPI.getAll()];
-      if (canAssign) {
-        requests.push(ownersAPI.getDetails());
+  // Fetch parking spots - backend handles role-based filtering automatically
+  const { data: parkingResponse, isLoading, error } = useQuery(
+    ['parking', user?.Owner_id, user?.userId],
+    async () => {
+      // Backend returns filtered data based on authenticated user's role:
+      // - Admin/Security: All parkings
+      // - Owner: Their assigned parkings + available ones
+      return await parkingAPI.getAll();
+    },
+    {
+      enabled: Boolean(canView),
+      onError: (err) => {
+        console.error('❌ Error fetching parking:', err);
+        console.error('❌ Error details:', err.response?.data);
       }
-
-      const [parkingResponse, vehicleTypesResponse, ownersResponse] = await Promise.all(requests);
-
-      console.log('Parking data received:', parkingResponse);
-      console.log('Vehicle types received:', vehicleTypesResponse);
-      if (canAssign) {
-        console.log('Owners received:', ownersResponse);
-      }
-
-      setParkingSpots(parkingResponse.data || []);
-      setVehicleTypes(vehicleTypesResponse.data || []);
-      setOwners(canAssign ? ownersResponse || [] : []);
-    } catch (err) {
-      console.error('Error loading data:', err);
-      setError('Error al cargar los datos');
-    } finally {
-      setLoading(false);
     }
-  }, [canAssign]);
+  );
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  // Fetch vehicle types
+  const { data: vehicleTypesResponse } = useQuery(
+    'vehicleTypes',
+    () => vehicleTypesAPI.getAll(),
+    { enabled: canView }
+  );
+
+  // Fetch owners (for admin only)
+  const { data: ownersResponse } = useQuery(
+    'owners',
+    () => ownersAPI.getDetails(),
+    { enabled: isAdminRole }
+  );
+
+  const parkingSpots = parkingResponse?.data || [];
+  const vehicleTypes = vehicleTypesResponse?.data || [];
+  const owners = ownersResponse || [];
+
+  // Delete mutation
+  const deleteMutation = useMutation(
+    (id) => parkingAPI.delete(id),
+    {
+      onSuccess: () => {
+        queryClient.invalidateQueries('parking');
+        toast.success('Parqueadero eliminado exitosamente');
+      },
+      onError: (error) => {
+        toast.error('Error al eliminar: ' + error.message);
+      }
+    }
+  );
+
+  // Reserve/Pay mutation (for owners) - Two-step process:
+  // Step 1: Create payment record
+  const createPaymentMutation = useMutation(
+    (paymentData) => paymentsAPI.create(paymentData),
+    {
+      onError: (error) => {
+        console.error('❌ Error creating payment:', error);
+        toast.error('Error al crear el registro de pago');
+      }
+    }
+  );
+
+  // Step 2: Assign parking to owner
+  const assignParkingMutation = useMutation(
+    (assignData) => parkingAPI.assign(assignData),
+    {
+      onSuccess: () => {
+        queryClient.invalidateQueries('parking');
+        toast.success('¡Parqueadero reservado y pagado exitosamente!');
+        Swal.fire({
+          icon: 'success',
+          title: '¡Reserva Exitosa!',
+          text: 'El parqueadero ha sido asignado a tu nombre.',
+          confirmButtonText: 'Entendido'
+        });
+      },
+      onError: (error) => {
+        console.error('❌ Error assigning parking:', error);
+        toast.error('Error al asignar el parqueadero');
+      }
+    }
+  );
 
   const handleCreate = () => {
-    if (!canCreate) return;
+    if (!canCreate || !isAdminRole) {
+      toast.error('Solo los administradores pueden crear parqueaderos');
+      return;
+    }
     setEditingParking(null);
     setModalMode('create');
     setShowModal(true);
   };
 
   const handleEdit = (parking) => {
-    if (!canEdit) return;
+    if (!canEdit || !isAdminRole) {
+      toast.error('Solo los administradores pueden editar parqueaderos');
+      return;
+    }
     setEditingParking(parking);
     setModalMode('edit');
     setShowModal(true);
@@ -181,14 +278,80 @@ const Parking = () => {
   };
 
   const handleDelete = async (parking) => {
-    if (!canDelete) return;
-    if (window.confirm('¿Está seguro de que desea eliminar este parqueadero?')) {
+    if (!canDelete || !isAdminRole) {
+      toast.error('Solo los administradores pueden eliminar parqueaderos');
+      return;
+    }
+    
+    const result = await Swal.fire({
+      title: '¿Está seguro?',
+      text: `¿Desea eliminar el parqueadero #${parking.Parking_number}?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc3545',
+      cancelButtonColor: '#6c757d',
+      confirmButtonText: 'Sí, eliminar',
+      cancelButtonText: 'Cancelar'
+    });
+
+    if (result.isConfirmed) {
+      deleteMutation.mutate(parking.Parking_id);
+    }
+  };
+
+  // Owner reserves/pays for a parking spot
+  const handleReserve = async (parking) => {
+    if (!isOwnerRole) {
+      toast.error('Solo los propietarios pueden reservar parqueaderos');
+      return;
+    }
+
+    const result = await Swal.fire({
+      title: 'Reservar Parqueadero',
+      html: `
+        <div class="text-start">
+          <p><strong>Número:</strong> #${parking.Parking_number}</p>
+          <p><strong>Tipo:</strong> ${parking.Parking_type_name}</p>
+          <p><strong>Precio:</strong> $${(50000).toLocaleString()} COP/mes</p>
+          <hr>
+          <p class="text-muted">Al confirmar, se procesará el pago y el parqueadero será asignado a tu nombre.</p>
+        </div>
+      `,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: 'Pagar y Reservar',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#28a745'
+    });
+
+    if (result.isConfirmed) {
       try {
-        await parkingAPI.delete(parking.Parking_id);
-        loadData();
-      } catch (err) {
-        console.error('Error deleting parking:', err);
-        alert('Error al eliminar el parqueadero');
+        // Step 1: Create payment record
+        const paymentData = {
+          owner_id: user?.Owner_id,
+          parking_id: parking.Parking_id,
+          amount: 50000,
+          payment_type: 'Parqueadero',
+          description: `Pago de parqueadero #${parking.Parking_number}`,
+          status: 'Pagado'
+        };
+
+        console.log('💰 Creating payment:', paymentData);
+        await createPaymentMutation.mutateAsync(paymentData);
+
+        // Step 2: Assign parking to owner
+        const assignData = {
+          parkingId: parking.Parking_id,
+          vehicleTypeId: parking.Vehicle_type_ID_FK || 1,
+          userId: user?.userId // Uses userId for User table FK
+        };
+
+        console.log('🅿️ Assigning parking:', assignData);
+        await assignParkingMutation.mutateAsync(assignData);
+
+      } catch (error) {
+        console.error('❌ Error in reservation process:', error);
+        toast.error('Error al procesar la reserva');
       }
     }
   };
@@ -198,24 +361,23 @@ const Parking = () => {
       if (modalMode === 'create') {
         if (!canCreate) return;
         await parkingAPI.create(data);
+        toast.success('Parqueadero creado exitosamente');
       } else if (modalMode === 'edit') {
         if (!canEdit) return;
         await parkingAPI.update(editingParking.Parking_id, data);
+        toast.success('Parqueadero actualizado exitosamente');
       }
       setShowModal(false);
-      loadData();
+      queryClient.invalidateQueries('parking');
     } catch (err) {
       console.error('Error saving parking:', err);
       
-      // Handle specific error cases
       const errorMessage = err.response?.data?.error || err.response?.data?.message || err.message;
       
       if (errorMessage.includes('Duplicate entry') && errorMessage.includes('Parking_number')) {
-        throw new Error('Ya existe un parqueadero con ese número. Por favor, use un número diferente.');
-      } else if (errorMessage.includes('Duplicate entry')) {
-        throw new Error('Ya existe un registro con esos datos. Por favor, verifique la información.');
+        throw new Error('Ya existe un parqueadero con ese número.');
       } else {
-        throw new Error(`Error al guardar el parqueadero: ${errorMessage}`);
+        throw new Error(`Error al guardar: ${errorMessage}`);
       }
     }
   };
@@ -225,95 +387,120 @@ const Parking = () => {
     setEditingParking(null);
   };
 
-  const handleStatusToggle = async (parking) => {
-    if (!canEdit) return;
-    try {
-      // Toggle between Available and Occupied (English names from database)
-      const newStatusId = parking.Parking_status_name === 'Available' ? 2 : 1; // 1 = Available, 2 = Occupied
-      
-      const updateData = {
-        number: parking.Parking_number,
-        type_id: parking.Parking_type_ID_FK,
-        status_id: newStatusId,
-        vehicle_type_id: parking.Vehicle_type_ID_FK || null
-      };
-
-      await parkingAPI.update(parking.Parking_id, updateData);
-      loadData(); // Refresh the data
-    } catch (error) {
-      console.error('Error toggling parking status:', error);
-      const errorMessage = error.response?.data?.error || error.response?.data?.message || error.message;
-      alert(`Error al cambiar el estado: ${errorMessage}`);
+  // Assign mutation (admin only)
+  const assignMutation = useMutation(
+    ({ parkingId, data }) => parkingAPI.update(parkingId, data),
+    {
+      onSuccess: () => {
+        queryClient.invalidateQueries('parking');
+        toast.success('Parqueadero asignado exitosamente');
+        setShowAssignModal(false);
+        setAssigningParking(null);
+      },
+      onError: (error) => {
+        toast.error('Error al asignar: ' + error.message);
+      }
     }
-  };
+  );
 
   const handleAssign = (parking) => {
-    if (!canAssign) return;
+    if (!isAdminRole) {
+      toast.error('Solo los administradores pueden asignar parqueaderos');
+      return;
+    }
     setAssigningParking(parking);
     setShowAssignModal(true);
   };
 
-  const handleAssignSubmit = async (ownerId) => {
-    if (!canAssign) return;
+  const handleAssignSubmit = async (ownerId, vehicleTypeId) => {
+    if (!isAdminRole) return;
+    
     try {
-      // Find the owner to get their User_FK_ID
       const selectedOwner = owners.find(owner => owner.Owner_id === parseInt(ownerId));
       if (!selectedOwner) {
-        alert('Propietario no encontrado');
+        toast.error('Propietario no encontrado');
         return;
       }
 
-      const updateData = {
+      const userId = selectedOwner.User_FK_ID ?? selectedOwner.user_id ?? selectedOwner.User_id;
+      if (!userId) {
+        toast.error('El propietario seleccionado no tiene un ID de usuario válido');
+        return;
+      }
+
+      const updatePayload = {
         number: assigningParking.Parking_number,
         type_id: assigningParking.Parking_type_ID_FK,
-        status_id: assigningParking.Parking_status_ID_FK,
-        vehicle_type_id: assigningParking.Vehicle_type_ID_FK || null,
-        user_id: selectedOwner.User_FK_ID // Assign the user ID
+        status_id: 2, // Occupied
+        vehicle_type_id: parseInt(vehicleTypeId),
+        user_id: parseInt(userId)
       };
 
-      await parkingAPI.update(assigningParking.Parking_id, updateData);
-      setShowAssignModal(false);
-      setAssigningParking(null);
-      loadData(); // Refresh the data
+      assignMutation.mutate({
+        parkingId: assigningParking.Parking_id,
+        data: updatePayload
+      });
     } catch (error) {
-      console.error('Error assigning parking:', error);
-      const errorMessage = error.response?.data?.error || error.response?.data?.message || error.message;
-      alert(`Error al asignar el parqueadero: ${errorMessage}`);
+      toast.error('Error al asignar el parqueadero: ' + error.message);
     }
   };
 
   const handleUnassign = async (parking) => {
-    if (!canAssign) return;
-    if (window.confirm('¿Está seguro de que desea desasignar este parqueadero?')) {
+    if (!isAdminRole) {
+      toast.error('Solo los administradores pueden desasignar parqueaderos');
+      return;
+    }
+    
+    const result = await Swal.fire({
+      title: '¿Desasignar parqueadero?',
+      text: `¿Está seguro de liberar el parqueadero #${parking.Parking_number}?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: 'Sí, desasignar',
+      cancelButtonText: 'Cancelar'
+    });
+
+    if (result.isConfirmed) {
       try {
-        const updateData = {
+        const updatePayload = {
           number: parking.Parking_number,
           type_id: parking.Parking_type_ID_FK,
-          status_id: parking.Parking_status_ID_FK,
-          vehicle_type_id: parking.Vehicle_type_ID_FK || null,
-          user_id: null // Remove assignment
+          status_id: 1, // Available
+          vehicle_type_id: parking.Vehicle_type_ID_FK,
+          user_id: null
         };
 
-        await parkingAPI.update(parking.Parking_id, updateData);
-        loadData(); // Refresh the data
+        await parkingAPI.update(parking.Parking_id, updatePayload);
+        queryClient.invalidateQueries('parking');
+        toast.success('Parqueadero liberado exitosamente');
       } catch (error) {
-        console.error('Error unassigning parking:', error);
-        const errorMessage = error.response?.data?.error || error.response?.data?.message || error.message;
-        alert(`Error al desasignar el parqueadero: ${errorMessage}`);
+        toast.error('Error al desasignar: ' + error.message);
       }
     }
   };
 
   const getStatusBadge = (statusName) => {
+    // Debug: log status names to see what we're getting from backend
+    if (import.meta.env.DEV && statusName) {
+      console.log('🔍 Status name received:', statusName);
+    }
+
     const statusConfig = {
+      // English names (as they come from database)
       'Available': { class: 'success', icon: 'check-circle', label: 'Disponible' },
       'Occupied': { class: 'danger', icon: 'x-circle', label: 'Ocupado' },
       'Reserved': { class: 'warning', icon: 'clock', label: 'Reservado' },
       'Maintenance': { class: 'secondary', icon: 'tools', label: 'Mantenimiento' },
-      'Visitor': { class: 'info', icon: 'person', label: 'Visitante' }
+      'Visitor': { class: 'info', icon: 'person', label: 'Visitante' },
+      // Spanish names (in case they come translated)
+      'Disponible': { class: 'success', icon: 'check-circle', label: 'Disponible' },
+      'Ocupado': { class: 'danger', icon: 'x-circle', label: 'Ocupado' },
+      'Reservado': { class: 'warning', icon: 'clock', label: 'Reservado' },
+      'Mantenimiento': { class: 'secondary', icon: 'tools', label: 'Mantenimiento' },
+      'Visitante': { class: 'info', icon: 'person', label: 'Visitante' }
     };
     
-    const config = statusConfig[statusName] || { class: 'secondary', icon: 'question-circle', label: statusName };
+    const config = statusConfig[statusName] || { class: 'secondary', icon: 'question-circle', label: statusName || 'Desconocido' };
     
     return (
       <span className={`badge bg-${config.class}`}>
@@ -324,15 +511,28 @@ const Parking = () => {
   };
 
   const getTypeBadge = (typeName) => {
+    // Debug: log type names to see what we're getting from backend
+    if (import.meta.env.DEV && typeName) {
+      console.log('🔍 Type name received:', typeName);
+    }
+
     const typeConfig = {
+      // English names (as they come from database)
       'Resident': { class: 'primary', icon: 'house', label: 'Residente' },
       'Visitor': { class: 'info', icon: 'person', label: 'Visitante' },
       'Handicapped': { class: 'success', icon: 'universal-access', label: 'Discapacitado' },
       'Motorcycle': { class: 'warning', icon: 'bicycle', label: 'Motocicleta' },
-      'Loading': { class: 'secondary', icon: 'truck', label: 'Carga' }
+      'Loading': { class: 'secondary', icon: 'truck', label: 'Carga' },
+      'Regular': { class: 'primary', icon: 'car-front', label: 'Regular' },
+      // Spanish names (in case they come translated)
+      'Residente': { class: 'primary', icon: 'house', label: 'Residente' },
+      'Visitante': { class: 'info', icon: 'person', label: 'Visitante' },
+      'Discapacitado': { class: 'success', icon: 'universal-access', label: 'Discapacitado' },
+      'Motocicleta': { class: 'warning', icon: 'bicycle', label: 'Motocicleta' },
+      'Carga': { class: 'secondary', icon: 'truck', label: 'Carga' }
     };
     
-    const config = typeConfig[typeName] || { class: 'secondary', icon: 'car-front', label: typeName };
+    const config = typeConfig[typeName] || { class: 'secondary', icon: 'car-front', label: typeName || 'Desconocido' };
     
     return (
       <span className={`badge bg-${config.class}`}>
@@ -365,7 +565,7 @@ const Parking = () => {
     return types;
   };
 
-  if (loading) {
+  if (isLoading) {
     return (
       <div className="parking-page">
         <div className="d-flex justify-content-center align-items-center" style={{ minHeight: '400px' }}>
@@ -382,7 +582,13 @@ const Parking = () => {
       <div className="parking-page">
         <div className="alert alert-danger" role="alert">
           <i className="bi bi-exclamation-triangle me-2"></i>
-          {error}
+          {error.message || 'Error al cargar los datos'}
+          <button 
+            className="btn btn-outline-danger ms-2" 
+            onClick={() => queryClient.invalidateQueries('parking')}
+          >
+            Reintentar
+          </button>
         </div>
       </div>
     );
@@ -392,10 +598,18 @@ const Parking = () => {
     <div className="parking-page">
       <div className="page-header">
         <div className="header-content">
-          <h1>Gestión de Parqueaderos</h1>
-          <p className="text-muted">Administre los espacios de estacionamiento del conjunto residencial</p>
+          <h1>
+            {isAdminRole ? 'Gestión de Parqueaderos' : 
+             isOwnerRole ? 'Mis Parqueaderos' : 
+             'Parqueaderos'}
+          </h1>
+          <p className="text-muted">
+            {isAdminRole ? 'Administre los espacios de estacionamiento del conjunto residencial' :
+             isOwnerRole ? 'Reserva y gestiona tus espacios de parqueadero' :
+             'Vista de parqueaderos del conjunto residencial'}
+          </p>
         </div>
-        {canCreate && (
+        {canCreate && isAdminRole && (
           <button className="btn btn-outline-primary" onClick={handleCreate}>
             <i className="bi bi-plus-lg"></i> Nuevo Parqueadero
           </button>
@@ -441,7 +655,10 @@ const Parking = () => {
             </select>
           </div>
           <div className="col-md-2">
-            <button className="btn btn-outline-secondary w-100" onClick={loadData}>
+            <button 
+              className="btn btn-outline-secondary w-100" 
+              onClick={() => queryClient.invalidateQueries('parking')}
+            >
               <i className="bi bi-arrow-clockwise"></i> Actualizar
             </button>
           </div>
@@ -466,7 +683,20 @@ const Parking = () => {
           </div>
         ) : (
           <div className="row g-4">
-            {filteredParkingSpots.map((spot) => (
+            {filteredParkingSpots.map((spot) => {
+              // Debug: log each parking spot to see button visibility logic
+              if (import.meta.env.DEV) {
+                console.log('🔍 Parking spot debug:', {
+                  number: spot.Parking_number,
+                  status: spot.Parking_status_name,
+                  hasOwner: !!spot.User_ID_FK,
+                  User_ID_FK: spot.User_ID_FK,
+                  shouldShowAssign: !spot.User_ID_FK && spot.Parking_status_name === 'Available',
+                  shouldShowUnassign: spot.User_ID_FK && spot.Parking_status_name === 'Occupied'
+                });
+              }
+              
+              return (
               <div key={spot.Parking_id} className="col-xl-3 col-lg-4 col-md-6">
                 <div className="parking-card">
                   <div className="card-header">
@@ -475,6 +705,7 @@ const Parking = () => {
                       <span>#{spot.Parking_number}</span>
                     </div>
                     <div className="card-actions">
+                      {/* View button - all roles */}
                       <button
                         className="btn btn-sm btn-outline-primary"
                         onClick={() => handleView(spot)}
@@ -482,37 +713,71 @@ const Parking = () => {
                       >
                         <i className="bi bi-eye"></i>
                       </button>
-                      <button
-                        className="btn btn-sm btn-outline-secondary"
-                        onClick={() => handleEdit(spot)}
-                        title="Editar"
-                      >
-                        <i className="bi bi-pencil"></i>
-                      </button>
-                      {spot.User_ID_FK ? (
+
+                      {/* Admin-only actions */}
+                      {isAdminRole && (
+                        <>
+                          <button
+                            className="btn btn-sm btn-outline-secondary"
+                            onClick={() => handleEdit(spot)}
+                            title="Editar"
+                          >
+                            <i className="bi bi-pencil"></i>
+                          </button>
+                          
+                          {/* Unassign button for occupied parking */}
+                          {spot.User_ID_FK && (spot.Parking_status_name === 'Occupied' || spot.Parking_status_name === 'Ocupado') && (
+                            <button
+                              className="btn btn-sm btn-outline-warning"
+                              onClick={() => handleUnassign(spot)}
+                              title="Desasignar propietario"
+                            >
+                              <i className="bi bi-person-dash"></i>
+                            </button>
+                          )}
+                          
+                          {/* Assign button for available parking */}
+                          {!spot.User_ID_FK && (spot.Parking_status_name === 'Available' || spot.Parking_status_name === 'Disponible') && (
+                            <button
+                              className="btn btn-sm btn-outline-success"
+                              onClick={() => handleAssign(spot)}
+                              title="Asignar propietario"
+                            >
+                              <i className="bi bi-person-plus"></i>
+                            </button>
+                          )}
+                          
+                          <button
+                            className="btn btn-sm btn-outline-danger"
+                            onClick={() => handleDelete(spot)}
+                            title="Eliminar"
+                          >
+                            <i className="bi bi-trash"></i>
+                          </button>
+                        </>
+                      )}
+
+                      {/* Owner - Reserve button for available parking */}
+                      {isOwnerRole && !isAdminRole && 
+                       !spot.User_ID_FK && 
+                       (spot.Parking_status_name === 'Available' || spot.Parking_status_name === 'Disponible') && (
                         <button
-                          className="btn btn-sm btn-outline-warning"
-                          onClick={() => handleUnassign(spot)}
-                          title="Desasignar propietario"
+                          className="btn btn-sm btn-success"
+                          onClick={() => handleReserve(spot)}
+                          title="Reservar y Pagar"
                         >
-                          <i className="bi bi-person-dash"></i>
-                        </button>
-                      ) : (
-                        <button
-                          className="btn btn-sm btn-outline-success"
-                          onClick={() => handleAssign(spot)}
-                          title="Asignar propietario"
-                        >
-                          <i className="bi bi-person-plus"></i>
+                          <i className="bi bi-credit-card me-1"></i>
+                          Reservar
                         </button>
                       )}
-                      <button
-                        className="btn btn-sm btn-outline-danger"
-                        onClick={() => handleDelete(spot)}
-                        title="Eliminar"
-                      >
-                        <i className="bi bi-trash"></i>
-                      </button>
+                      
+                      {/* Owner - Show badge for their own parking */}
+                      {isOwnerRole && !isAdminRole && spot.User_ID_FK && (
+                        <span className="badge bg-info">
+                          <i className="bi bi-check-circle me-1"></i>
+                          Tu parqueadero
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="card-body">
@@ -521,16 +786,7 @@ const Parking = () => {
                         <span className="label">Estado:</span>
                         <div className="status-toggle-container">
                           {getStatusBadge(spot.Parking_status_name)}
-                          <div className="form-check form-switch">
-                            <input
-                              className="form-check-input"
-                              type="checkbox"
-                              id={`toggle-${spot.Parking_id}`}
-                              checked={spot.Parking_status_name === 'Available'}
-                              onChange={() => handleStatusToggle(spot)}
-                              title={spot.Parking_status_name === 'Available' ? 'Marcar como Ocupado' : 'Marcar como Disponible'}
-                            />
-                          </div>
+                          
                         </div>
                       </div>
                       <div className="info-item">
@@ -563,7 +819,8 @@ const Parking = () => {
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -587,7 +844,7 @@ const Parking = () => {
                 <i className="bi bi-check-circle"></i>
               </div>
               <div className="stat-info">
-                <h3>{parkingSpots.filter(spot => spot.Parking_status_name === 'Available').length}</h3>
+                <h3>{parkingSpots.filter(spot => spot.Parking_status_name === 'Available' || spot.Parking_status_name === 'Disponible').length}</h3>
                 <p>Disponibles</p>
               </div>
             </div>
@@ -598,7 +855,7 @@ const Parking = () => {
                 <i className="bi bi-x-circle"></i>
               </div>
               <div className="stat-info">
-                <h3>{parkingSpots.filter(spot => spot.Parking_status_name === 'Occupied').length}</h3>
+                <h3>{parkingSpots.filter(spot => spot.Parking_status_name === 'Occupied' || spot.Parking_status_name === 'Ocupado').length}</h3>
                 <p>Ocupados</p>
               </div>
             </div>
@@ -609,7 +866,7 @@ const Parking = () => {
                 <i className="bi bi-clock"></i>
               </div>
               <div className="stat-info">
-                <h3>{parkingSpots.filter(spot => spot.Parking_status_name === 'Reserved').length}</h3>
+                <h3>{parkingSpots.filter(spot => spot.Parking_status_name === 'Reserved' || spot.Parking_status_name === 'Reservado').length}</h3>
                 <p>Reservados</p>
               </div>
             </div>
@@ -626,6 +883,7 @@ const Parking = () => {
           owners={owners}
           onClose={handleModalClose}
           onSubmit={handleModalSubmit}
+          isLoading={isLoading}
         />
       )}
 
@@ -634,6 +892,7 @@ const Parking = () => {
           show={showAssignModal}
           parking={assigningParking}
           owners={owners}
+          vehicleTypes={vehicleTypes}
           onClose={() => setShowAssignModal(false)}
           onSubmit={handleAssignSubmit}
         />

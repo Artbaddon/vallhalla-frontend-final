@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { reservationsAPI, facilitiesAPI, reservationTypesAPI, reservationStatusAPI, ownersAPI } from '../../../services/apiService';
+import { useAuth } from '../../../contexts/AuthContext';
 import ReservationModal from './ReservationModal';
 import './Reservations.css';
 
 const Reservations = () => {
+  const { user } = useAuth(); // Get current user info
+  const isOwner = user?.roleName === 'Propietario' || user?.roleId === 3;
+  
   const [reservations, setReservations] = useState([]);
   const [facilities, setFacilities] = useState([]);
   const [reservationTypes, setReservationTypes] = useState([]);
@@ -17,6 +21,7 @@ const Reservations = () => {
   const [showModal, setShowModal] = useState(false);
   const [modalMode, setModalMode] = useState('create'); // 'create', 'edit', 'view'
   const [selectedReservation, setSelectedReservation] = useState(null);
+  const [selectedDate, setSelectedDate] = useState(null); // Fecha seleccionada del calendario
 
   // Calendar state
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -108,8 +113,9 @@ const Reservations = () => {
     setOccupiedDates(occupied);
   };
 
-  const handleCreate = () => {
+  const handleCreate = (dateStr = null) => {
     setSelectedReservation(null);
+    setSelectedDate(dateStr); // Guardar la fecha seleccionada del calendario
     setModalMode('create');
     setShowModal(true);
   };
@@ -181,10 +187,30 @@ const Reservations = () => {
   };
 
   const getFilteredReservations = () => {
-    if (!statusFilter) return reservations;
-    return reservations.filter(reservation => 
-      reservation.Reservation_status_FK_ID?.toString() === statusFilter
-    );
+    let filtered = reservations;
+    
+    // If user is an owner, only show their reservations
+    if (isOwner && user?.userId) {
+      // Find the owner record for this user
+      const currentOwner = owners.find(o => o.User_FK_ID === user.userId || o.Owner_id === user.userId);
+      if (currentOwner) {
+        filtered = filtered.filter(reservation => 
+          reservation.Owner_FK_ID === currentOwner.Owner_id
+        );
+      } else {
+        // If owner not found, show no reservations
+        filtered = [];
+      }
+    }
+    
+    // Apply status filter
+    if (statusFilter) {
+      filtered = filtered.filter(reservation => 
+        reservation.Reservation_status_FK_ID?.toString() === statusFilter
+      );
+    }
+    
+    return filtered;
   };
 
   const generateCalendar = () => {
@@ -234,8 +260,8 @@ const Reservations = () => {
       return;
     }
     
-    // Open create modal for available date
-    handleCreate();
+    // Open create modal for available date with the selected date
+    handleCreate(dateInfo.dateStr);
   };
 
   const monthNames = [
@@ -301,18 +327,20 @@ const Reservations = () => {
                     <i className="bi bi-chevron-right"></i>
                   </button>
                 </div>
-                <div className="dropdown">
-                  <button className="btn btn-outline-secondary dropdown-toggle" type="button"
-                    data-bs-toggle="dropdown">
-                    <i className="bi bi-filter"></i> Estado
-                  </button>
-                  <ul className="dropdown-menu">
-                    <li><a className="dropdown-item" href="#" onClick={() => setStatusFilter('')}>Todos</a></li>
-                    <li><a className="dropdown-item" href="#" onClick={() => setStatusFilter('1')}>Pendiente</a></li>
-                    <li><a className="dropdown-item" href="#" onClick={() => setStatusFilter('2')}>Confirmado</a></li>
-                    <li><a className="dropdown-item" href="#" onClick={() => setStatusFilter('4')}>Cancelado</a></li>
-                  </ul>
-                </div>
+                {!isOwner && (
+                  <div className="dropdown">
+                    <button className="btn btn-outline-secondary dropdown-toggle" type="button"
+                      data-bs-toggle="dropdown">
+                      <i className="bi bi-filter"></i> Estado
+                    </button>
+                    <ul className="dropdown-menu">
+                      <li><a className="dropdown-item" href="#" onClick={() => setStatusFilter('')}>Todos</a></li>
+                      <li><a className="dropdown-item" href="#" onClick={() => setStatusFilter('1')}>Pendiente</a></li>
+                      <li><a className="dropdown-item" href="#" onClick={() => setStatusFilter('2')}>Confirmado</a></li>
+                      <li><a className="dropdown-item" href="#" onClick={() => setStatusFilter('4')}>Cancelado</a></li>
+                    </ul>
+                  </div>
+                )}
               </div>
             </div>
             <div className="card-body p-0">
@@ -374,13 +402,13 @@ const Reservations = () => {
         <div className="col-md-4">
           <div className="card mb-4">
             <div className="card-header bg-white">
-              <h5 className="mb-0">Reservas Actuales</h5>
+              <h5 className="mb-0">{isOwner ? 'Mis Reservas' : 'Reservas Actuales'}</h5>
             </div>
             <div className="card-body">
               {getFilteredReservations().length === 0 ? (
                 <div className="text-center py-4">
                   <i className="bi bi-calendar-x display-4 text-muted"></i>
-                  <p className="text-muted mt-2">No hay reservas</p>
+                  <p className="text-muted mt-2">{isOwner ? 'No tienes reservas' : 'No hay reservas'}</p>
                 </div>
               ) : (
                 <div className="list-group">
@@ -400,13 +428,15 @@ const Reservations = () => {
                           </div>
                         </div>
                         <div className="d-flex flex-column gap-1">
-                          <button 
-                            className="btn btn-sm btn-outline-primary"
-                            onClick={() => handleEdit(reservation)}
-                            title="Editar"
-                          >
-                            <i className="bi bi-pencil"></i>
-                          </button>
+                          {!isOwner && (
+                            <button 
+                              className="btn btn-sm btn-outline-primary"
+                              onClick={() => handleEdit(reservation)}
+                              title="Editar"
+                            >
+                              <i className="bi bi-pencil"></i>
+                            </button>
+                          )}
                           <button 
                             className="btn btn-sm btn-outline-secondary"
                             onClick={() => handleView(reservation)}
@@ -414,13 +444,15 @@ const Reservations = () => {
                           >
                             <i className="bi bi-eye"></i>
                           </button>
-                          <button 
-                            className="btn btn-sm btn-outline-danger"
-                            onClick={() => handleDelete(reservation)}
-                            title="Eliminar"
-                          >
-                            <i className="bi bi-trash"></i>
-                          </button>
+                          {!isOwner && (
+                            <button 
+                              className="btn btn-sm btn-outline-danger"
+                              onClick={() => handleDelete(reservation)}
+                              title="Eliminar"
+                            >
+                              <i className="bi bi-trash"></i>
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -446,6 +478,7 @@ const Reservations = () => {
           show={showModal}
           mode={modalMode}
           reservation={selectedReservation}
+          selectedDate={selectedDate}
           facilities={facilities}
           reservationTypes={reservationTypes}
           reservationStatus={reservationStatus}

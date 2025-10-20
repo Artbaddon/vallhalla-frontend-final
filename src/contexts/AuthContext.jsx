@@ -47,6 +47,7 @@ export const AuthProvider = ({ children }) => {
           roleId,
           roleKey,
           roleName: ROLE_NAMES[roleId] || decoded.roleName || decoded.role,
+          Owner_id: decoded.Owner_id || decoded.ownerId, // Add Owner_id from token
         });
         return true;
       }

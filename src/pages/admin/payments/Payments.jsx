@@ -3,7 +3,9 @@ import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { paymentsAPI, ownersAPI } from '../../../services/api';
 import toast from 'react-hot-toast';
 import Swal from 'sweetalert2';
+import jwtDecode from 'jwt-decode';
 import PaymentModal from './PaymentModal';
+import PaymentGatewayModal from './PaymentGatewayModal';
 import './Payments.css';
 import useFeatureAccess from '../../../hooks/useFeatureAccess';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -17,21 +19,77 @@ const Payments = () => {
   const isAdminRole = roleKey === 'ADMIN';
   const isOwnerRole = roleKey === 'OWNER';
 
+  // Debug: Log user info
+  console.log('💰 Payments - Current user:', {
+    userId: user?.userId || user?.User_id || user?.id,
+    username: user?.username,
+    roleKey,
+    isAdmin: isAdminRole,
+    isOwner: isOwnerRole,
+    canView,
+    canCreate,
+    canEdit
+  });
+
   const [showModal, setShowModal] = useState(false);
+  const [showGatewayModal, setShowGatewayModal] = useState(false);
+  const [selectedPaymentToPay, setSelectedPaymentToPay] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const queryClient = useQueryClient();
 
-  // Fetch payments data
-  const { data: paymentsResponse, isLoading, error } = useQuery('payments', paymentsAPI.getAll, {
-    enabled: canView,
-    onSuccess: (response) => {
-      console.log('Payments data received:', response?.data);
+  // Fetch payments data - use different endpoint based on role
+  const { data: paymentsResponse, isLoading, error } = useQuery(
+    ['payments', user?.Owner_id, user?.userId],
+    async () => {
+      // Log full user and decoded token for debugging
+      console.log('🔍 Full user object:', user);
+      const token = localStorage.getItem('token');
+      if (token) {
+        try {
+          const decoded = jwtDecode(token);
+          console.log('🔑 Decoded token (ALL properties):', decoded);
+          console.log('🔑 Token Owner_id:', decoded.Owner_id);
+          console.log('🔑 Token userId:', decoded.userId);
+          console.log('🔑 Token sub:', decoded.sub);
+        } catch (err) {
+          console.error('❌ Failed to decode token:', err);
+        }
+      }
+      
+      // If owner role, fetch only their payments
+      if (isOwnerRole && !isAdminRole) {
+        // IMPORTANT: Use Owner_id from token, NOT userId
+        // userId is the user table ID, Owner_id is the owner table ID
+        const ownerId = user?.Owner_id || user?.ownerId;
+        console.log('🔍 Fetching payments for owner ID:', ownerId);
+        console.log('🔍 User object:', { userId: user?.userId, Owner_id: user?.Owner_id });
+        
+        if (!ownerId) {
+          console.error('❌ Owner ID not found in user object:', user);
+          throw new Error('Owner ID not found in token');
+        }
+        
+        const response = await paymentsAPI.getByOwner(ownerId);
+        console.log('✅ Payments response for owner:', response);
+        return response;
+      }
+      
+      // If admin, fetch all payments
+      console.log('👑 Fetching all payments (admin)');
+      return await paymentsAPI.getAll();
     },
-    onError: (err) => {
-      console.error('Error fetching payments:', err);
+    {
+      enabled: Boolean(canView && (isAdminRole || (isOwnerRole && user?.Owner_id))),
+      onSuccess: (response) => {
+        console.log('💰 Payments data received:', response?.data);
+      },
+      onError: (err) => {
+        console.error('❌ Error fetching payments:', err);
+        console.error('❌ Error details:', err.response?.data);
+      }
     }
-  });
+  );
 
   // Fetch owners for bulk creation - try getDetails first, fallback to getAll
   const shouldLoadOwners = canCreate && isAdminRole;
@@ -135,6 +193,7 @@ const Payments = () => {
   );
 
   // Filter payments based on search term and status
+  // Note: Owner filtering is now done at API level (getByOwner endpoint)
   const filteredPayments = payments.filter(payment => {
     const ownerName = payment.owner_name || payment.ownerName || '';
     const referenceNumber = payment.Payment_reference_number || payment.referenceNumber || '';
@@ -237,6 +296,62 @@ const Payments = () => {
     });
   };
 
+  const handlePayNow = (payment) => {
+    // Verificar que el pago esté pendiente
+    const statusId = payment.Payment_Status_ID_FK || payment.status_id || 1;
+    if (statusId !== 1) {
+      toast.error('Solo se pueden pagar facturas pendientes');
+      return;
+    }
+
+    console.log('💳 Opening payment gateway for:', payment);
+    setSelectedPaymentToPay(payment);
+    setShowGatewayModal(true);
+  };
+
+  const handlePaymentSuccess = async (payment) => {
+    try {
+      console.log('✅ Payment successful, updating status...');
+      
+      // Actualizar el estado del pago a "completado" (status_id = 2)
+      const paymentId = payment.payment_id || payment.Payment_id;
+      await paymentsAPI.update(paymentId, {
+        Payment_Status_ID_FK: 2, // Completado
+        status_id: 2
+      });
+
+      // Cerrar modal
+      setShowGatewayModal(false);
+      setSelectedPaymentToPay(null);
+
+      // Recargar datos
+      queryClient.invalidateQueries('payments');
+
+      // Mostrar mensaje de éxito
+      toast.success('¡Pago realizado exitosamente!');
+
+      // Mostrar confirmación con Swal
+      Swal.fire({
+        icon: 'success',
+        title: '¡Pago Exitoso!',
+        html: `
+          <div style="text-align: left;">
+            <p>Tu pago ha sido procesado correctamente</p>
+            <p><strong>Referencia:</strong> ${payment.Payment_reference_number || payment.referenceNumber}</p>
+            <p><strong>Monto:</strong> $${(payment.Payment_total_payment || payment.amount || 0).toLocaleString()}</p>
+            <p class="text-muted"><small>Recibirás un comprobante por correo electrónico</small></p>
+          </div>
+        `,
+        confirmButtonText: 'Aceptar',
+        confirmButtonColor: '#28a745'
+      });
+
+    } catch (err) {
+      console.error('Error updating payment status:', err);
+      toast.error('Error al actualizar el estado del pago');
+    }
+  };
+
   const handleSubmit = async (formData) => {
     if (!canCreate) return;
 
@@ -302,10 +417,14 @@ const Payments = () => {
     <div className="payments-page">
       <div className="page-header">
         <div className="header-content">
-          <h1>Gestión de Pagos</h1>
-          <p className="text-muted">Administre los pagos y transacciones del conjunto</p>
+          <h1>{isOwnerRole && !isAdminRole ? 'Mis Pagos' : 'Gestión de Pagos'}</h1>
+          <p className="text-muted">
+            {isOwnerRole && !isAdminRole 
+              ? 'Consulte los pagos asignados a su cuenta' 
+              : 'Administre los pagos y transacciones del conjunto'}
+          </p>
         </div>
-        {canCreate && (
+        {canCreate && isAdminRole && (
           <button 
             className="btn btn-outline-primary" 
             onClick={handleCreate}
@@ -394,6 +513,8 @@ const Payments = () => {
                     <td colSpan="8" className="text-center text-muted py-4">
                       {searchTerm || statusFilter !== 'all' 
                         ? 'No se encontraron pagos con ese criterio' 
+                        : isOwnerRole && !isAdminRole
+                        ? '📋 No tienes pagos asignados actualmente'
                         : 'No hay pagos registrados'}
                     </td>
                   </tr>
@@ -419,6 +540,7 @@ const Payments = () => {
                       <td>{payment.Payment_reference_number || payment.referenceNumber || 'N/A'}</td>
                       <td>
                         <div className="btn-group" role="group">
+                          {/* Botón Ver detalles - para todos */}
                           <button
                             type="button"
                             className="btn btn-outline-primary btn-sm"
@@ -427,7 +549,22 @@ const Payments = () => {
                           >
                             <i className="bi bi-eye"></i>
                           </button>
-                          {canEdit && (
+                          
+                          {/* Botón Pagar Ahora - solo para owners con pagos pendientes */}
+                          {isOwnerRole && !isAdminRole && (payment.Payment_Status_ID_FK === 1 || payment.status_id === 1) && (
+                            <button
+                              type="button"
+                              className="btn btn-success btn-sm"
+                              onClick={() => handlePayNow(payment)}
+                              title="Pagar ahora"
+                            >
+                              <i className="bi bi-credit-card me-1"></i>
+                              Pagar
+                            </button>
+                          )}
+                          
+                          {/* Botón Cambiar estado - solo para admin */}
+                          {canEdit && isAdminRole && (
                             <button
                               type="button"
                               className="btn btn-outline-warning btn-sm"
@@ -461,6 +598,19 @@ const Payments = () => {
         allowBulk={shouldLoadOwners}
         isOwnerRole={isOwnerRole}
       />
+
+      {/* Payment Gateway Modal - for owners to pay */}
+      {showGatewayModal && selectedPaymentToPay && (
+        <PaymentGatewayModal
+          show={showGatewayModal}
+          payment={selectedPaymentToPay}
+          onClose={() => {
+            setShowGatewayModal(false);
+            setSelectedPaymentToPay(null);
+          }}
+          onPaymentSuccess={handlePaymentSuccess}
+        />
+      )}
     </div>
   );
 };
