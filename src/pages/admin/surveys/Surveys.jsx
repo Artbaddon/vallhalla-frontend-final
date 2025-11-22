@@ -20,6 +20,12 @@ const Surveys = () => {
   const [modalMode, setModalMode] = useState('create');
   const [answeredSurveys, setAnsweredSurveys] = useState(new Set());
 
+  const normalizeSurveyId = (value) => {
+    if (value == null) return null;
+    const numeric = Number(value);
+    return Number.isNaN(numeric) ? String(value) : numeric;
+  };
+
   useEffect(() => {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -34,22 +40,37 @@ const Surveys = () => {
       
       // Filter surveys based on user role
       if (!isAdmin) {
-        // Users only see active surveys
-        surveysData = surveysData.filter(survey => survey.status === 'active');
-        
-        // Check which surveys the user has already answered
+        surveysData = surveysData.filter((survey) => survey.status === 'active');
+
         const answeredSet = new Set();
-        for (const survey of surveysData) {
-          try {
-            const hasAnswered = await surveyAPI.checkIfAnswered(survey.survey_id);
-            if (hasAnswered) {
-              answeredSet.add(survey.survey_id);
+        try {
+          const answeredResponse = await surveyAPI.getMyAnsweredSurveys();
+          const answeredList = Array.isArray(answeredResponse?.data)
+            ? answeredResponse.data
+            : Array.isArray(answeredResponse)
+              ? answeredResponse
+              : [];
+
+          answeredList.forEach((item) => {
+            const answeredId =
+              item.survey_id ??
+              item.Survey_id ??
+              item.id ??
+              item.surveyId;
+            const normalizedId = normalizeSurveyId(answeredId);
+            if (normalizedId != null) {
+              answeredSet.add(normalizedId);
             }
-          } catch (err) {
-            console.error(`Error checking if survey ${survey.survey_id} was answered:`, err);
+          });
+        } catch (err) {
+          if (err?.response?.status !== 404) {
+            console.error('Error loading answered surveys:', err);
           }
         }
+
         setAnsweredSurveys(answeredSet);
+      } else {
+        setAnsweredSurveys(new Set());
       }
       
       setSurveys(surveysData);
@@ -114,7 +135,9 @@ const Surveys = () => {
 
   const handleRespond = async (survey) => {
     // Check if user has already answered
-    if (answeredSurveys.has(survey.survey_id)) {
+    const surveyKey = normalizeSurveyId(survey.survey_id);
+
+    if (surveyKey != null && answeredSurveys.has(surveyKey)) {
       alert('Ya has respondido esta encuesta. Solo puedes responder una vez.');
       return;
     }
@@ -124,7 +147,13 @@ const Surveys = () => {
       const hasAnswered = await surveyAPI.checkIfAnswered(survey.survey_id);
       if (hasAnswered) {
         alert('Ya has respondido esta encuesta. Solo puedes responder una vez.');
-        setAnsweredSurveys(prev => new Set([...prev, survey.survey_id]));
+        if (surveyKey != null) {
+          setAnsweredSurveys((prev) => {
+            const next = new Set(prev);
+            next.add(surveyKey);
+            return next;
+          });
+        }
         return;
       }
     } catch (err) {
@@ -140,13 +169,12 @@ const Surveys = () => {
     setShowResultsModal(true);
   };
 
-  const handleResponseSubmit = async (answers) => {
+  const handleResponseSubmit = async (surveyId, answers) => {
     try {
       console.log('📤 Submitting survey response with answers:', answers);
       
       // Check one more time before submitting
       if (answers.length > 0) {
-        const surveyId = answers[0].survey_id;
         const hasAnswered = await surveyAPI.checkIfAnswered(surveyId);
         if (hasAnswered) {
           alert('Ya has respondido esta encuesta. Solo puedes responder una vez.');
@@ -156,13 +184,17 @@ const Surveys = () => {
         }
       }
       
-      // answers already formatted as array of {survey_id, question_id, value}
-      await surveyAPI.submitAnswer(answers);
+      // answers already formatted as array of {question_id, value}
+      await surveyAPI.submitAnswer(surveyId, answers);
       
       // Mark survey as answered
-      if (answers.length > 0) {
-        const surveyId = answers[0].survey_id;
-        setAnsweredSurveys(prev => new Set([...prev, surveyId]));
+      const normalizedId = normalizeSurveyId(surveyId);
+      if (normalizedId != null) {
+        setAnsweredSurveys((prev) => {
+          const next = new Set(prev);
+          next.add(normalizedId);
+          return next;
+        });
       }
       
       alert('¡Respuesta enviada exitosamente!');
@@ -171,6 +203,12 @@ const Surveys = () => {
     } catch (err) {
       console.error('❌ Error submitting survey response:', err);
       console.error('❌ Error details:', err.response?.data);
+      if (err?.response?.status === 409) {
+        alert('Ya has respondido esta encuesta. Solo puedes responder una vez.');
+        setShowResponseModal(false);
+        loadData();
+        return;
+      }
       throw err;
     }
   };
@@ -342,28 +380,19 @@ const Surveys = () => {
           </div>
         ) : (
           <div className="surveys-grid">
-            {surveys.map((survey) => (
-              <div key={survey.survey_id} className="survey-card">
+            {surveys.map((survey) => {
+              const surveyLookupId = normalizeSurveyId(survey.survey_id);
+              const alreadyAnswered =
+                surveyLookupId != null && answeredSurveys.has(surveyLookupId);
+
+              return (
+                <div key={survey.survey_id} className="survey-card">
                 <div className="survey-header">
                   <h3 className="survey-title">{survey.title}</h3>
                   {getStatusBadge(survey.status)}
                 </div>
                 
-                <div className="survey-body">
-                  <p className="survey-description">
-                    {survey.description || 'Sin descripción'}
-                  </p>
-                  
-                  {survey.start_date && (
-                    <div className="survey-dates">
-                      <small className="text-muted">
-                        <i className="bi bi-calendar me-1"></i>
-                        {new Date(survey.start_date).toLocaleDateString('es-ES')}
-                        {survey.end_date && ` - ${new Date(survey.end_date).toLocaleDateString('es-ES')}`}
-                      </small>
-                    </div>
-                  )}
-                </div>
+         
                 
                 <div className="survey-actions">
                   {isAdmin ? (
@@ -419,7 +448,7 @@ const Surveys = () => {
                     </>
                   ) : (
                     <>
-                      {answeredSurveys.has(survey.survey_id) ? (
+                      {alreadyAnswered ? (
                         <div className="alert alert-success mb-0 text-center">
                           <i className="bi bi-check-circle-fill me-2"></i>
                           Ya has respondido esta encuesta
@@ -437,8 +466,9 @@ const Surveys = () => {
                     </>
                   )}
                 </div>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

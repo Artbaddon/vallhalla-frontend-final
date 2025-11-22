@@ -53,18 +53,67 @@ const SurveyResultsModal = ({ show, survey, onClose }) => {
       console.log('✅ Processed answers:', answers);
       console.log('✅ Processed questions:', questions);
       
+      const resolveQuestionId = (answer) => answer.question_id ?? answer.Question_id ?? answer.questionId;
+
+      const respondentMap = new Map();
+      answers.forEach((answer) => {
+        const respondentKey = answer.user_id ?? `anon-${answer.answer_id}`;
+        if (!respondentMap.has(respondentKey)) {
+          respondentMap.set(respondentKey, {
+            respondentId: answer.user_id ?? respondentKey,
+            userName: answer.user_name || (answer.user_id ? `Usuario ${answer.user_id}` : 'Anónimo'),
+            createdAt: answer.created_at || null,
+            answersByQuestion: {},
+          });
+        }
+
+        const respondentEntry = respondentMap.get(respondentKey);
+        const questionId = resolveQuestionId(answer);
+        const answerCreatedAt = answer.createdAt ?? answer.created_at ?? null;
+
+        if (questionId != null) {
+          respondentEntry.answersByQuestion[questionId] = answer.value ?? answer.answer ?? '';
+        }
+
+        if (answerCreatedAt) {
+          const existingDate = respondentEntry.createdAt ? new Date(respondentEntry.createdAt) : null;
+          const answerDate = new Date(answerCreatedAt);
+          if (!existingDate || answerDate > existingDate) {
+            respondentEntry.createdAt = answerCreatedAt;
+          }
+        }
+      });
+
+      const questionResults = {};
+      questions.forEach((question) => {
+        const questionId = question.question_id ?? question.id;
+        questionResults[questionId] = answers.filter(
+          (answer) => resolveQuestionId(answer) === questionId
+        );
+      });
+
+      const respondentCount = respondentMap.size;
+      const totalQuestions = questions.length;
+      const totalAnswers = answers.length;
+      const maxPossibleAnswers = respondentCount * totalQuestions;
+      const completionRate = maxPossibleAnswers
+        ? ((totalAnswers / maxPossibleAnswers) * 100).toFixed(1)
+        : '0.0';
+
       // Process and format the data
       const processedStats = {
-        totalResponses: new Set(answers.map(a => a.user_id)).size,
-        totalQuestions: questions.length,
-        completionRate: questions.length > 0 
-          ? ((new Set(answers.map(a => a.user_id)).size / questions.length) * 100).toFixed(1)
-          : 0,
-        questions: questions.map(q => ({
-          ...q,
-          answers: answers.filter(a => a.question_id === (q.question_id || q.id))
-        })),
-        responses: answers
+        totalResponses: respondentCount,
+        totalQuestions,
+        completionRate,
+        questions: questions.map((question) => {
+          const questionId = question.question_id ?? question.id;
+          return {
+            ...question,
+            answers: questionResults[questionId] || [],
+          };
+        }),
+        questionResults,
+        responses: Array.from(respondentMap.values()),
       };
       
       console.log('✅ Processed stats:', processedStats);
@@ -111,7 +160,18 @@ const SurveyResultsModal = ({ show, survey, onClose }) => {
 
     // For scale questions, calculate average
     if (questionType === 'Escala') {
-      const values = results.map(r => parseInt(r.value || r.answer));
+      const values = results
+        .map(r => parseInt(r.value || r.answer, 10))
+        .filter((val) => !Number.isNaN(val));
+
+      if (!values.length) {
+        return (
+          <div className="alert alert-light">
+            No hay calificaciones válidas registradas para esta pregunta.
+          </div>
+        );
+      }
+
       const average = values.reduce((sum, val) => sum + val, 0) / values.length;
       const distribution = [1, 2, 3, 4, 5].map(val => ({
         value: val,
@@ -167,13 +227,15 @@ const SurveyResultsModal = ({ show, survey, onClose }) => {
     });
 
     const sortedAnswers = Object.entries(answerCounts).sort((a, b) => b[1] - a[1]);
-    const maxCount = Math.max(...Object.values(answerCounts));
+    const maxCount = sortedAnswers.length
+      ? Math.max(...sortedAnswers.map(([, count]) => count))
+      : 0;
 
     return (
       <div className="bar-chart">
         {sortedAnswers.map(([answer, count]) => {
           const percentage = (count / results.length) * 100;
-          const barWidth = (count / maxCount) * 100;
+          const barWidth = maxCount ? (count / maxCount) * 100 : 0;
           
           return (
             <div key={answer} className="chart-bar mb-3">
@@ -229,21 +291,27 @@ const SurveyResultsModal = ({ show, survey, onClose }) => {
           </thead>
           <tbody>
             {stats.responses.map((response, idx) => (
-              <tr key={response.response_id || idx}>
+              <tr key={response.respondentId || idx}>
                 <td>{idx + 1}</td>
-                <td>{response.user_name || 'Anónimo'}</td>
+                <td>{response.userName || 'Anónimo'}</td>
                 <td>
-                  {response.created_at
-                    ? new Date(response.created_at).toLocaleDateString('es-ES')
+                  {response.createdAt
+                    ? new Date(response.createdAt).toLocaleString('es-ES')
                     : 'N/A'}
                 </td>
-                {response.answers && response.answers.map((answer, aidx) => (
-                  <td key={aidx}>
-                    {answer.answer?.length > 100
-                      ? `${answer.answer.substring(0, 100)}...`
-                      : answer.answer}
-                  </td>
-                ))}
+                {stats.questions && stats.questions.map((question, qIdx) => {
+                  const questionId = question.question_id || question.id;
+                  const rawValue = response.answersByQuestion?.[questionId] ?? '';
+                  const displayValue =
+                    typeof rawValue === 'string' && rawValue.length > 100
+                      ? `${rawValue.substring(0, 100)}...`
+                      : rawValue || '—';
+                  return (
+                    <td key={`${response.respondentId || idx}-${questionId || qIdx}`}>
+                      {displayValue}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
@@ -303,7 +371,7 @@ const SurveyResultsModal = ({ show, survey, onClose }) => {
                     <div className="col-md-4">
                       <div className="stat-card text-center p-3 border rounded">
                         <i className="bi bi-check-circle display-4 text-success"></i>
-                        <h3 className="mt-2">{stats?.completionRate || 0}%</h3>
+                        <h3 className="mt-2">{stats?.completionRate || '0.0'}%</h3>
                         <p className="text-muted mb-0">Tasa de finalización</p>
                       </div>
                     </div>
@@ -335,11 +403,12 @@ const SurveyResultsModal = ({ show, survey, onClose }) => {
                   <div className="questions-results">
                     {stats?.questions && stats.questions.length > 0 ? (
                       stats.questions.map((question, index) => {
-                        const questionResults = stats.questionResults?.[question.question_id] || [];
+                        const questionId = question.question_id || question.id || index;
+                        const questionResults = question.answers || [];
                         const questionText = question.title || question.text || 'Sin título';
                         const questionType = getQuestionType(question);
                         return (
-                          <div key={question.question_id || index} className="question-result mb-4 p-3 border rounded">
+                          <div key={questionId} className="question-result mb-4 p-3 border rounded">
                             <h5 className="mb-3">
                               <span className="badge bg-primary me-2">{index + 1}</span>
                               {questionText}

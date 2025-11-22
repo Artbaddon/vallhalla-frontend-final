@@ -4,6 +4,7 @@ import { useAuth } from '../../../contexts/AuthContext';
 import useNavigationConfig from '../../../hooks/useNavigationConfig';
 import Sidebar from '../../../components/admin/Sidebar';
 import Topbar from '../../../components/admin/Topbar';
+import useNotificationsFeed from '../../../hooks/useNotificationsFeed';
 import './AdminDashboard.css';
 
 const AdminDashboard = () => {
@@ -11,7 +12,8 @@ const AdminDashboard = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const { sidebarItems, quickAccess, roleName, accessibleFeatures } = useNavigationConfig();
+  const { sidebarItems, roleName, accessibleFeatures } = useNavigationConfig();
+  const { notificationCount } = useNotificationsFeed();
 
   const toggleSidebar = () => {
     setSidebarCollapsed((previous) => !previous);
@@ -22,16 +24,7 @@ const AdminDashboard = () => {
     navigate('/login');
   };
 
-  const topbarQuickLinks = useMemo(
-    () =>
-      quickAccess.slice(0, 3).map((feature) => ({
-        key: feature.key,
-        label: feature.label,
-        icon: feature.icon,
-        path: `/app/${feature.path}`,
-      })),
-    [quickAccess]
-  );
+
 
   const notificationsFeature = useMemo(
     () => accessibleFeatures.find((feature) => feature.key === 'notifications'),
@@ -59,9 +52,9 @@ const AdminDashboard = () => {
           user={user}
           isSidebarCollapsed={sidebarCollapsed}
           roleName={roleName}
-          quickLinks={topbarQuickLinks}
           notificationsPath={notificationsFeature ? `/app/${notificationsFeature.path}` : null}
           profilePath={profileFeature ? `/app/${profileFeature.path}` : null}
+          notificationCount={notificationCount}
         />
 
         <div className="dashboard-content">

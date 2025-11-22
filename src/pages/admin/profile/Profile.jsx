@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import toast from 'react-hot-toast';
@@ -7,6 +7,69 @@ import { useAuth } from '../../../contexts/AuthContext';
 import { profileAPI } from '../../../services/api';
 import defaultAvatar from '../../../assets/images/default-avatar.jpg';
 import './Profile.css';
+
+const sanitizeBaseUrl = (value) => {
+  if (!value) return '';
+  return String(value).replace(/\s+/g, '').replace(/\/+$/, '');
+};
+
+const deriveAssetBaseUrl = () => {
+  const envApiUrl = sanitizeBaseUrl(import.meta.env?.VITE_API_URL ?? '');
+  if (envApiUrl) {
+    const stripped = envApiUrl.replace(/\/api(?:\/?$)?/i, '');
+    if (stripped) {
+      return stripped;
+    }
+  }
+
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return sanitizeBaseUrl(window.location.origin);
+  }
+
+  return '';
+};
+
+const ASSET_BASE_URL = deriveAssetBaseUrl();
+
+const buildAbsoluteAssetUrl = (value) => {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+
+  if (/^data:/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+
+  if (trimmed.startsWith('//')) {
+    const protocol =
+      (typeof window !== 'undefined' && window.location?.protocol) || 'https:';
+    return `${protocol}${trimmed}`;
+  }
+
+  const normalizedPath = trimmed.replace(/\\/g, '/');
+
+  if (!ASSET_BASE_URL) {
+    return normalizedPath;
+  }
+
+  if (normalizedPath.startsWith('/')) {
+    return `${ASSET_BASE_URL}${normalizedPath}`;
+  }
+
+  return `${ASSET_BASE_URL}/${normalizedPath}`;
+};
+
+const DOCUMENT_TYPE_OPTIONS = [
+  { value: 'CC', label: 'Cédula de ciudadanía' },
+  { value: 'CE', label: 'Cédula de extranjería' },
+  { value: 'TI', label: 'Tarjeta de identidad' },
+  { value: 'PP', label: 'Pasaporte' },
+  { value: 'NIT', label: 'NIT' },
+];
 
 const coalesceText = (...values) => {
   for (const value of values) {
@@ -28,16 +91,7 @@ const coalesceValue = (...values) => {
   return null;
 };
 
-const formatMembershipDate = (value) => {
-  if (!value) return 'No disponible';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'No disponible';
-  return date.toLocaleDateString('es-ES', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  });
-};
+
 
 const normalizeProfileData = (raw, fallbackUser = {}) => {
   const fallback = {
@@ -52,7 +106,6 @@ const normalizeProfileData = (raw, fallbackUser = {}) => {
     phone: fallbackUser?.phone ?? '',
     documentType: fallbackUser?.documentType ?? '',
     documentNumber: fallbackUser?.documentNumber ?? '',
-    address: fallbackUser?.address ?? '',
     avatarUrl: fallbackUser?.avatarUrl ?? '',
     createdAt: fallbackUser?.createdAt ?? null,
     updatedAt: fallbackUser?.updatedAt ?? null,
@@ -62,9 +115,8 @@ const normalizeProfileData = (raw, fallbackUser = {}) => {
     return fallback;
   }
 
-  // First priority: extract the profile object from the response
   const profileData = raw?.profile || raw?.data?.profile || raw;
-  
+
   const candidates = [
     profileData,
     raw?.data,
@@ -76,12 +128,11 @@ const normalizeProfileData = (raw, fallbackUser = {}) => {
   ];
 
   const base = candidates.find((candidate) => candidate && !Array.isArray(candidate)) ?? fallback;
-  
+
   console.log('🔍 Profile Data Extracted:', profileData);
   console.log('🔍 Base for normalization:', base);
   console.log('🔍 Available keys in base:', Object.keys(base));
 
-  // Extract first_name and last_name from Profile_fullName if they don't exist separately
   let firstName = coalesceText(
     base.first_name,
     base.First_name,
@@ -92,7 +143,7 @@ const normalizeProfileData = (raw, fallbackUser = {}) => {
     base.Profile_firstName,
     fallback.firstName,
   );
-  
+
   let lastName = coalesceText(
     base.last_name,
     base.Last_name,
@@ -103,32 +154,28 @@ const normalizeProfileData = (raw, fallbackUser = {}) => {
     base.Profile_lastName,
     fallback.lastName,
   );
-  
-  // If firstName or lastName are empty, try to split Profile_fullName
+
   const fullNameFromBackend = coalesceText(
     base.full_name,
     base.Full_name,
     base.Profile_fullName,
   );
-  
+
   if (fullNameFromBackend && !fullNameFromBackend.includes('undefined')) {
     if (!firstName && !lastName) {
-      // Split the full name (assuming format: "FirstName LastName" or "FirstName MiddleName LastName")
       const nameParts = fullNameFromBackend.trim().split(/\s+/);
       if (nameParts.length >= 2) {
         firstName = nameParts[0];
-        lastName = nameParts.slice(1).join(' '); // Everything after first name is last name
+        lastName = nameParts.slice(1).join(' ');
       } else if (nameParts.length === 1) {
         firstName = nameParts[0];
         lastName = '';
       }
     }
   }
-  
-  // Build fullName, avoiding "undefined undefined" pattern
+
   let fullName = fullNameFromBackend;
-  
-  // If fullName contains "undefined" or is invalid, reconstruct or use username
+
   if (!fullName || fullName.includes('undefined') || fullName.trim() === '') {
     if (firstName && lastName) {
       fullName = `${firstName} ${lastName}`;
@@ -138,18 +185,28 @@ const normalizeProfileData = (raw, fallbackUser = {}) => {
       fullName = lastName;
     } else {
       fullName = coalesceText(
-        base.username, 
-        base.User_username, 
-        base.Users_name, 
+        base.username,
+        base.User_username,
+        base.Users_name,
         fallback.username,
-        fallback.fullName
+        fallback.fullName,
       );
     }
   }
 
+  const rawAvatarUrl = coalesceText(
+    base.avatar_url,
+    base.profile_picture,
+    base.Profile_picture,
+    base.Profile_photo,
+    fallback.avatarUrl,
+  );
+
+  const avatarUrl = buildAbsoluteAssetUrl(rawAvatarUrl);
+
   return {
     id: coalesceValue(base.Profile_id, base.id, base.User_id, base.user_id, base.User_FK_ID, fallback.id),
-    profileId: coalesceValue(base.Profile_id, base.profile_id, base.id), // ID del perfil para actualizar
+    profileId: coalesceValue(base.Profile_id, base.profile_id, base.id),
     roleId: coalesceValue(base.role_id, base.Role_id, fallback.roleId),
     roleName: coalesceText(base.role_name, base.Role_name, base.role, fallback.roleName),
     username: coalesceText(base.username, base.User_username, base.Users_name, fallback.username),
@@ -158,35 +215,28 @@ const normalizeProfileData = (raw, fallbackUser = {}) => {
     lastName,
     fullName,
     phone: coalesceText(
-      base.phone, 
-      base.phone_number, 
-      base.Phone_number, 
-      base.User_phone, 
+      base.phone,
+      base.phone_number,
+      base.Phone_number,
+      base.User_phone,
       base.Profile_telephone_number,
-      fallback.phone
+      fallback.phone,
     ),
     documentType: coalesceText(
-      base.document_type, 
-      base.doc_type, 
-      base.Document_type, 
+      base.document_type,
+      base.doc_type,
+      base.Document_type,
       base.Profile_document_type,
-      fallback.documentType
+      fallback.documentType,
     ),
     documentNumber: coalesceText(
-      base.document_number, 
-      base.doc_number, 
-      base.Document_number, 
+      base.document_number,
+      base.doc_number,
+      base.Document_number,
       base.Profile_document_number,
-      fallback.documentNumber
+      fallback.documentNumber,
     ),
-    address: coalesceText(base.address, base.Address, base.User_address, fallback.address),
-    avatarUrl: coalesceText(
-      base.avatar_url, 
-      base.profile_picture, 
-      base.Profile_picture, 
-      base.Profile_photo,
-      fallback.avatarUrl
-    ),
+    avatarUrl,
     createdAt: coalesceValue(base.created_at, base.createdAt, base.User_createdAt, fallback.createdAt),
     updatedAt: coalesceValue(base.updated_at, base.updatedAt, base.User_updatedAt, fallback.updatedAt),
   };
@@ -196,6 +246,10 @@ const createProfileDefaultValues = (profile) => ({
   firstName: profile?.firstName ?? '',
   lastName: profile?.lastName ?? '',
   phone: profile?.phone ?? '',
+  email: profile?.email ?? '',
+  documentType: profile?.documentType ?? '',
+  documentNumber: profile?.documentNumber ?? '',
+  photoUrl: profile?.avatarUrl ?? '',
 });
 
 const prepareFieldValue = (value) => {
@@ -209,19 +263,59 @@ const prepareFieldValue = (value) => {
 const buildUpdatePayload = (values) => {
   const payload = {};
 
-  // Concatenate first_name and last_name into full_name for backend
-  if (values.firstName !== undefined || values.lastName !== undefined) {
-    const firstName = prepareFieldValue(values.firstName) || '';
-    const lastName = prepareFieldValue(values.lastName) || '';
-    const fullName = `${firstName} ${lastName}`.trim();
-    
-    if (fullName) {
-      payload.full_name = fullName;
-    }
+  const hasFirstNameField = Object.prototype.hasOwnProperty.call(values, 'firstName');
+  const hasLastNameField = Object.prototype.hasOwnProperty.call(values, 'lastName');
+  const hasPhoneField = Object.prototype.hasOwnProperty.call(values, 'phone');
+  const hasEmailField = Object.prototype.hasOwnProperty.call(values, 'email');
+  const hasDocumentTypeField = Object.prototype.hasOwnProperty.call(values, 'documentType');
+  const hasDocumentNumberField = Object.prototype.hasOwnProperty.call(values, 'documentNumber');
+  const hasPhotoField = Object.prototype.hasOwnProperty.call(values, 'photoUrl');
+
+  const sanitizedFirstName = hasFirstNameField ? prepareFieldValue(values.firstName) : undefined;
+  const sanitizedLastName = hasLastNameField ? prepareFieldValue(values.lastName) : undefined;
+
+  if (hasFirstNameField) {
+    payload.first_name = sanitizedFirstName;
   }
-  
-  if (values.phone !== undefined) {
+
+  if (hasLastNameField) {
+    payload.last_name = sanitizedLastName;
+  }
+
+  if (hasFirstNameField || hasLastNameField) {
+    const computedFullName = [sanitizedFirstName, sanitizedLastName]
+      .filter((part) => typeof part === 'string' && part.length > 0)
+      .join(' ')
+      .trim();
+
+    payload.full_name = computedFullName || null;
+  }
+
+
+  if (hasPhoneField) {
     payload.phone = prepareFieldValue(values.phone);
+  }
+
+  if (hasEmailField) {
+    payload.email = prepareFieldValue(values.email);
+  }
+
+  if (hasDocumentTypeField) {
+    payload.document_type_id = prepareFieldValue(values.documentType);
+  }
+
+  if (hasDocumentNumberField) {
+    payload.document_number = prepareFieldValue(values.documentNumber);
+  }
+
+  if (hasPhotoField) {
+    const sanitizedPhoto = prepareFieldValue(values.photoUrl);
+
+    if (typeof sanitizedPhoto === 'string' && sanitizedPhoto.startsWith('data:')) {
+      payload.photo_url = sanitizedPhoto;
+    } else if (sanitizedPhoto === null) {
+      payload.photo_url = null;
+    }
   }
 
   return payload;
@@ -234,6 +328,8 @@ const Profile = () => {
   
   // Estado para controlar el modo de edición
   const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const fileInputRef = useRef(null);
+  const [photoPreview, setPhotoPreview] = useState(defaultAvatar);
 
   const {
     data: rawProfile,
@@ -268,13 +364,20 @@ const Profile = () => {
     register: profileRegister,
     handleSubmit: submitProfileForm,
     reset: resetProfileForm,
+    setValue: setProfileValue,
+    watch: watchProfileValues,
     formState: { errors: profileErrors, isDirty: profileIsDirty, isSubmitting: profileIsSubmitting },
   } = useForm({
     defaultValues: profileDefaults,
   });
+  const currentPhotoValue = watchProfileValues('photoUrl');
 
   useEffect(() => {
     resetProfileForm(profileDefaults);
+    setPhotoPreview(profileDefaults.photoUrl || defaultAvatar);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   }, [profileDefaults, resetProfileForm]);
 
   const updateProfileMutation = useMutation(
@@ -290,9 +393,42 @@ const Profile = () => {
           queryClient.invalidateQueries(['profile', userId]);
         }, 500);
         
-        const nextUsername = variables?.username || profile.username || user?.username;
+        const responseDetails =
+          response?.profile ||
+          response?.user ||
+          response?.data?.profile ||
+          response?.data?.user ||
+          response?.data ||
+          response;
+
+        const nextUsername = coalesceText(
+          responseDetails?.Users_name,
+          responseDetails?.username,
+          response?.username,
+          response?.data?.username,
+          profile?.username,
+          user?.username,
+        );
+
+        const nextEmail = coalesceText(
+          responseDetails?.Users_email,
+          responseDetails?.email,
+          response?.email,
+          response?.data?.email,
+          profile?.email,
+          user?.email,
+        );
+
+        const authUpdates = {};
         if (nextUsername) {
-          updateUser({ username: nextUsername });
+          authUpdates.username = nextUsername;
+        }
+        if (nextEmail) {
+          authUpdates.email = nextEmail;
+        }
+
+        if (Object.keys(authUpdates).length > 0) {
+          updateUser(authUpdates);
         }
       },
       onError: (error) => {
@@ -302,6 +438,7 @@ const Profile = () => {
       },
     },
   );
+  const isProfileBusy = updateProfileMutation.isLoading || profileIsSubmitting;
 
   const changePasswordMutation = useMutation(
     ({ currentPassword, newPassword }) => profileAPI.changePassword(currentPassword, newPassword),
@@ -319,6 +456,40 @@ const Profile = () => {
       },
     },
   );
+  const handlePhotoFileChange = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) {
+      return;
+    }
+
+    if (!file.type.startsWith('image/')) {
+      toast.error('Seleccione un archivo de imagen válido');
+      return;
+    }
+
+    const MAX_SIZE_MB = 2;
+    const maxSizeBytes = MAX_SIZE_MB * 1024 * 1024;
+    if (file.size > maxSizeBytes) {
+      toast.error(`La imagen debe pesar menos de ${MAX_SIZE_MB}MB`);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      setPhotoPreview(result || defaultAvatar);
+      setProfileValue('photoUrl', result, { shouldDirty: true });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePhotoRemove = () => {
+    setPhotoPreview(defaultAvatar);
+    setProfileValue('photoUrl', '', { shouldDirty: true });
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
 
   const {
     register: passwordRegister,
@@ -349,6 +520,10 @@ const Profile = () => {
   
   const handleCancelEdit = () => {
     resetProfileForm(profileDefaults); // Restaurar valores originales
+    setPhotoPreview(profileDefaults.photoUrl || defaultAvatar);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
     setIsEditingProfile(false);
   };
 
@@ -434,11 +609,46 @@ const Profile = () => {
             <div className="text-center">
               <div className="profile-avatar-wrapper mx-auto">
                 <img
-                  src={profile.avatarUrl || defaultAvatar}
+                  src={photoPreview || defaultAvatar}
                   alt={profile.fullName || profile.username || 'Avatar'}
                   className="profile-avatar"
                 />
               </div>
+              {isEditingProfile && (
+                <div className="profile-avatar-actions mt-3 d-flex flex-column gap-2">
+                  <div className="d-flex gap-2 justify-content-center">
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary btn-sm"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isProfileBusy}
+                    >
+                      <i className="bi bi-upload me-1"></i>
+                      Cambiar foto
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-light btn-sm"
+                      onClick={handlePhotoRemove}
+                      disabled={isProfileBusy || !currentPhotoValue}
+                    >
+                      <i className="bi bi-trash me-1"></i>
+                      Quitar
+                    </button>
+                  </div>
+                  <small className="text-muted">
+                    Formatos permitidos: JPG, PNG. Tamaño máximo 2MB.
+                  </small>
+                </div>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="visually-hidden"
+                onChange={handlePhotoFileChange}
+                disabled={!isEditingProfile || isProfileBusy}
+              />
               <h4 className="mb-1">{profile.fullName || profile.username || 'Usuario'}</h4>
               {profile.roleName && (
                 <span className="badge rounded-pill text-bg-primary-soft mb-3">
@@ -469,14 +679,8 @@ const Profile = () => {
                     : 'No registrado'}
                 </span>
               </div>
-              <div className="profile-meta-item">
-                <span className="profile-meta-label">Dirección</span>
-                <span className="profile-meta-value">{profile.address || 'No registrada'}</span>
-              </div>
-              <div className="profile-meta-item">
-                <span className="profile-meta-label">Miembro desde</span>
-                <span className="profile-meta-value">{formatMembershipDate(profile.createdAt)}</span>
-              </div>
+ 
+          
             </div>
           </div>
         </div>
@@ -505,6 +709,7 @@ const Profile = () => {
             </div>
 
             <form onSubmit={submitProfileForm(onSubmitProfile)}>
+              <input type="hidden" {...profileRegister('photoUrl')} />
               <div className="row g-3">
                 <div className="col-md-6">
                   <label htmlFor="profile-first-name" className="form-label">
@@ -516,9 +721,13 @@ const Profile = () => {
                     className={`form-control${profileErrors.firstName ? ' is-invalid' : ''}`}
                     placeholder="Ingrese sus nombres"
                     {...profileRegister('firstName', {
-                      required: 'Los nombres son requeridos'
+                      required: 'Los nombres son requeridos',
+                      maxLength: {
+                        value: 60,
+                        message: 'Los nombres no pueden exceder los 60 caracteres',
+                      },
                     })}
-                    disabled={!isEditingProfile || updateProfileMutation.isLoading || profileIsSubmitting}
+                    disabled={!isEditingProfile || isProfileBusy}
                   />
                   {profileErrors.firstName && (
                     <div className="invalid-feedback">{profileErrors.firstName.message}</div>
@@ -535,12 +744,43 @@ const Profile = () => {
                     className={`form-control${profileErrors.lastName ? ' is-invalid' : ''}`}
                     placeholder="Ingrese sus apellidos"
                     {...profileRegister('lastName', {
-                      required: 'Los apellidos son requeridos'
+                      required: 'Los apellidos son requeridos',
+                      maxLength: {
+                        value: 60,
+                        message: 'Los apellidos no pueden exceder los 60 caracteres',
+                      },
                     })}
-                    disabled={!isEditingProfile || updateProfileMutation.isLoading || profileIsSubmitting}
+                    disabled={!isEditingProfile || isProfileBusy}
                   />
                   {profileErrors.lastName && (
                     <div className="invalid-feedback">{profileErrors.lastName.message}</div>
+                  )}
+                </div>
+
+                <div className="col-md-6">
+                  <label htmlFor="profile-email" className="form-label">
+                    Correo electrónico
+                  </label>
+                  <input
+                    id="profile-email"
+                    type="email"
+                    className={`form-control${profileErrors.email ? ' is-invalid' : ''}`}
+                    placeholder="usuario@dominio.com"
+                    {...profileRegister('email', {
+                      required: 'El correo electrónico es requerido',
+                      pattern: {
+                        value: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+                        message: 'Ingrese un correo válido',
+                      },
+                      maxLength: {
+                        value: 120,
+                        message: 'El correo no puede exceder los 120 caracteres',
+                      },
+                    })}
+                    disabled={!isEditingProfile || isProfileBusy}
+                  />
+                  {profileErrors.email && (
+                    <div className="invalid-feedback">{profileErrors.email.message}</div>
                   )}
                 </div>
 
@@ -557,13 +797,61 @@ const Profile = () => {
                       required: 'El teléfono es requerido',
                       pattern: {
                         value: /^[0-9\s\-+()]+$/,
-                        message: 'Ingrese un número de teléfono válido'
-                      }
+                        message: 'Ingrese un número de teléfono válido',
+                      },
+                      maxLength: {
+                        value: 30,
+                        message: 'El teléfono no puede exceder los 30 caracteres',
+                      },
                     })}
-                    disabled={!isEditingProfile || updateProfileMutation.isLoading || profileIsSubmitting}
+                    disabled={!isEditingProfile || isProfileBusy}
                   />
                   {profileErrors.phone && (
                     <div className="invalid-feedback">{profileErrors.phone.message}</div>
+                  )}
+                </div>
+
+                <div className="col-md-6">
+                  <label htmlFor="profile-document-type" className="form-label">
+                    Tipo de documento
+                  </label>
+                  <select
+                    id="profile-document-type"
+                    className={`form-select${profileErrors.documentType ? ' is-invalid' : ''}`}
+                    {...profileRegister('documentType')}
+                    disabled={!isEditingProfile || isProfileBusy}
+                  >
+                    <option value="">Seleccione una opción</option>
+                    {DOCUMENT_TYPE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  {profileErrors.documentType && (
+                    <div className="invalid-feedback">{profileErrors.documentType.message}</div>
+                  )}
+                </div>
+
+                <div className="col-md-6">
+                  <label htmlFor="profile-document-number" className="form-label">
+                    Número de documento
+                  </label>
+                  <input
+                    id="profile-document-number"
+                    type="text"
+                    className={`form-control${profileErrors.documentNumber ? ' is-invalid' : ''}`}
+                    placeholder="Ingrese su número de identificación"
+                    {...profileRegister('documentNumber', {
+                      maxLength: {
+                        value: 30,
+                        message: 'El número de documento no puede exceder los 30 caracteres',
+                      },
+                    })}
+                    disabled={!isEditingProfile || isProfileBusy}
+                  />
+                  {profileErrors.documentNumber && (
+                    <div className="invalid-feedback">{profileErrors.documentNumber.message}</div>
                   )}
                 </div>
               </div>
@@ -574,20 +862,16 @@ const Profile = () => {
                     type="button"
                     className="btn btn-light"
                     onClick={handleCancelEdit}
-                    disabled={updateProfileMutation.isLoading || profileIsSubmitting}
+                    disabled={isProfileBusy}
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
                     className="btn btn-primary"
-                    disabled={
-                      updateProfileMutation.isLoading ||
-                      profileIsSubmitting ||
-                      !profileIsDirty
-                    }
+                    disabled={!profileIsDirty || isProfileBusy}
                   >
-                    {updateProfileMutation.isLoading || profileIsSubmitting ? (
+                    {isProfileBusy ? (
                       <>
                         <span
                           className="spinner-border spinner-border-sm me-2"

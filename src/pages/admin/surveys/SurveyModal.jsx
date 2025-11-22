@@ -486,26 +486,6 @@ const SurveyModal = ({ show, mode, survey, onClose, onSubmit }) => {
                   )}
                 </div>
 
-                {mode === 'create' && (
-                  <div className="form-group">
-                    <label htmlFor="description" className="form-label">
-                      Descripción
-                    </label>
-                    <textarea
-                      id="description"
-                      name="description"
-                      className={`form-control ${errors.description ? 'is-invalid' : ''}`}
-                      value={formData.description}
-                      onChange={handleChange}
-                      placeholder="Ingrese la descripción de la encuesta"
-                      rows={4}
-                      disabled={loading}
-                    />
-                    {errors.description && (
-                      <div className="invalid-feedback">{errors.description}</div>
-                    )}
-                  </div>
-                )}
 
                 {mode === 'create' && (
                   <div className="questions-section">

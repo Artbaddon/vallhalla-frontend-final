@@ -9,9 +9,9 @@ const Topbar = ({
   user,
   isSidebarCollapsed,
   roleName,
-  quickLinks,
   notificationsPath,
   profilePath,
+  notificationCount,
 }) => {
   const [showDropdown, setShowDropdown] = useState(false);
 
@@ -35,42 +35,15 @@ const Topbar = ({
       </div>
 
       <div className="topbar-right">
-        {/* Search */}
-        <div className="search-container">
-          <div className="input-group">
-            <span className="input-group-text">
-              <i className="bi bi-search"></i>
-            </span>
-            <input
-              type="search"
-              className="form-control"
-              placeholder="Buscar..."
-              aria-label="Buscar en el sistema"
-            />
-          </div>
-        </div>
-
-        {quickLinks.length > 0 && (
-          <div className="topbar-quick-links">
-            {quickLinks.map((link) => (
-              <Link
-                key={link.key}
-                to={link.path}
-                className="btn btn-outline-light btn-sm quick-link"
-              >
-                {link.icon && <i className={`bi ${link.icon} me-1`}></i>}
-                <span>{link.label}</span>
-              </Link>
-            ))}
-          </div>
-        )}
 
         {/* Notifications */}
         <div className="topbar-actions">
           {notificationsPath && (
             <Link to={notificationsPath} className="btn btn-link notification-btn">
               <i className="bi bi-bell fs-5"></i>
-              <span className="notification-badge">3</span>
+              {typeof notificationCount === 'number' && notificationCount > 0 && (
+                <span className="notification-badge">{notificationCount}</span>
+              )}
             </Link>
           )}
 
@@ -142,6 +115,7 @@ Topbar.propTypes = {
   ),
   notificationsPath: PropTypes.string,
   profilePath: PropTypes.string,
+  notificationCount: PropTypes.number,
 };
 
 Topbar.defaultProps = {
@@ -150,6 +124,7 @@ Topbar.defaultProps = {
   quickLinks: [],
   notificationsPath: null,
   profilePath: '/app/profile',
+  notificationCount: 0,
 };
 
 export default Topbar; 

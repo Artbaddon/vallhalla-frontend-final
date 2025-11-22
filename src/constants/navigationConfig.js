@@ -214,21 +214,6 @@ export const FEATURE_ROUTES = [
     },
   },
   {
-    key: 'pets',
-    label: 'Mascotas',
-    path: 'pets',
-    icon: 'bi-heart',
-    component: Pets,
-    group: 'Operaciones',
-    showInDashboard: true,
-    quickAccess: true,
-    order: 35,
-    permissions: {
-      [ROLE_IDS.ADMIN]: { ...manageAll },
-      [ROLE_IDS.OWNER]: { ...manageAll },
-    },
-  },
-  {
     key: 'visitors',
     label: 'Visitantes',
     path: 'visitors',

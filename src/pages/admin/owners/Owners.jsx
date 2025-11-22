@@ -7,6 +7,7 @@ import OwnerModal from "./OwnerModal";
 import "./Owners.css";
 import useArrayQuery from "../../../hooks/useArrayQuery";
 
+
 // Safely extract a human-friendly message from server errors
 const extractErrorMessage = (err) => {
   if (!err) return 'Error desconocido';
@@ -49,6 +50,7 @@ const Owners = () => {
     dataKey: "apartments",
     resourceLabel: { plural: "apartamentos" },
   });
+
 
   // Fetch raw owners data (backend format)
   const {
@@ -171,6 +173,10 @@ const Owners = () => {
     towersQuery.isFetching ||
     apartmentsQuery.isFetching;
 
+ 
+  
+
+
   // Filtra sobre el array ya mapeado
   const filteredOwners = useMemo(() => {
     if (!searchTerm) return owners;
@@ -220,27 +226,64 @@ const Owners = () => {
     });
   };
 
-  const handleView = (owner) => {
-    Swal.fire({
-      title: "Detalles del Propietario",
-      html: `
-      <div class="text-start">
-        <p><strong>Nombre completo:</strong> ${
-          owner.fullName || `${owner.firstName} ${owner.lastName}`
-        }</p>
-        <p><strong>Documento:</strong> ${owner.documentType} ${
-        owner.documentNumber
-      }</p>
-        <p><strong>Fecha de Nacimiento:</strong> ${
-          owner.birthDate ? new Date(owner.birthDate).toLocaleDateString() : ""
-        }</p>
-        <p><strong>Email:</strong> ${owner.email}</p>
-        <p><strong>Teléfono:</strong> ${owner.phone}</p>
-        <p><strong>Es inquilino:</strong> ${owner.isTenant ? "Sí" : "No"}</p>
-      </div>
-    `,
-      confirmButtonText: "Cerrar",
-    });
+  const handleView = async (owner) => {
+  
+
+    try {
+      const apartmentId = owner.apartmentId;
+      let apartmentNumber = owner.apartment;
+      let towerName = owner.tower;
+
+      if (apartmentId) {
+        const apartmentResponse = await apartmentsAPI.getById(apartmentId);
+        const apartmentData = apartmentResponse?.apartment ?? apartmentResponse ?? {};
+
+        apartmentNumber =
+          apartmentNumber ||
+          apartmentData.Apartment_number ||
+          apartmentData.apartment_number ||
+          "";
+
+        towerName =
+          towerName ||
+          apartmentData.Tower_name ||
+          apartmentData.tower_name ||
+          "";
+      }
+
+      Swal.close();
+
+      Swal.fire({
+        title: "Detalles del Propietario",
+        html: `
+        <div class="text-start">
+          <p><strong>Nombre completo:</strong> ${
+            owner.fullName || `${owner.firstName} ${owner.lastName}`
+          }</p>
+          <p><strong>Documento:</strong> ${owner.documentType} ${
+            owner.documentNumber
+          }</p>
+          <p><strong>Fecha de Nacimiento:</strong> ${
+            owner.birthDate ? new Date(owner.birthDate).toLocaleDateString() : ""
+          }</p>
+          <p><strong>Email:</strong> ${owner.email}</p>
+          <p><strong>Teléfono:</strong> ${owner.phone}</p>
+          <p><strong>Es inquilino:</strong> ${owner.isTenant ? "Sí" : "No"}</p>
+          <p><strong>Torre:</strong> ${towerName || "Sin asignar"}</p>
+          <p><strong>Apartamento:</strong> ${apartmentNumber || "Sin asignar"}</p>
+        </div>
+      `,
+        confirmButtonText: "Cerrar",
+      });
+    } catch (err) {
+      console.error("Error al obtener detalles del propietario:", err);
+      Swal.close();
+      Swal.fire({
+        icon: "error",
+        title: "No se pudieron cargar los detalles",
+        text: extractErrorMessage(err),
+      });
+    }
   };
 
   // Mutations (igual que antes)
@@ -443,6 +486,7 @@ const Owners = () => {
         towers={towers}
         apartments={apartments}
         referenceLoading={isReferenceLoading}
+    
       />
     </div>
   );

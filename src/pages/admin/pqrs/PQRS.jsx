@@ -8,6 +8,71 @@ import "./PQRS.css";
 import useFeatureAccess from "../../../hooks/useFeatureAccess";
 import { useAuth } from "../../../contexts/AuthContext";
 
+const STATUS_LABELS = {
+  1: "Pendiente",
+  2: "En proceso",
+  3: "Resuelto",
+  4: "Cerrado",
+};
+
+const STATUS_BADGES = {
+  1: "badge bg-warning",
+  2: "badge bg-primary",
+  3: "badge bg-success",
+  4: "badge bg-secondary",
+};
+
+// Normalise the backend payload because different endpoints return slightly different status fields
+const getNormalizedStatus = (pqrs) => {
+  if (!pqrs) {
+    return { id: undefined, label: "Sin estado" };
+  }
+
+  const possibleIds = [
+    pqrs.current_status_id,
+    pqrs.status_id,
+    pqrs.statusId,
+    pqrs.PQRS_status_FK_ID,
+    pqrs.PQRS_status_id,
+    pqrs.status_fk_id,
+    pqrs.current_status?.id,
+    pqrs.current_status?.status_id,
+    pqrs.status?.id,
+    pqrs.status?.status_id,
+  ];
+
+  const id = possibleIds
+    .map((value) => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : undefined;
+    })
+    .find((value) => value !== undefined);
+
+  const label =
+    pqrs.current_status_name ||
+    pqrs.status_name ||
+    pqrs.current_status?.name ||
+    pqrs.current_status?.status_name ||
+    pqrs.status?.name ||
+    pqrs.status?.status_name ||
+    (id ? STATUS_LABELS[id] : undefined);
+
+  return {
+    id,
+    label: label || "Sin estado",
+  };
+};
+
+const getStatusDisplay = (pqrs) => {
+  const status = getNormalizedStatus(pqrs);
+  const badgeClass = STATUS_BADGES[status.id] || "badge bg-light";
+
+  return {
+    ...status,
+    badgeClass,
+  };
+};
+
 const PQRS = () => {
   const { can: pqrsCan, roleKey } = useFeatureAccess("pqrs");
   const { user } = useAuth();
@@ -171,19 +236,14 @@ const PQRS = () => {
       return;
     }
 
-    const statusOptions = {
-      1: "Pendiente",
-      2: "En proceso",
-      3: "Resuelto",
-      4: "Cerrado",
-    };
+    const currentStatus = getStatusDisplay(pqrs);
 
     // Create options for the select dropdown
-    const selectOptions = Object.entries(statusOptions)
+    const selectOptions = Object.entries(STATUS_LABELS)
       .map(
         ([value, label]) =>
           `<option value="${value}" ${
-            pqrs.current_status_id == value ? "selected" : ""
+            currentStatus.id === Number(value) ? "selected" : ""
           }>${label}</option>`
       )
       .join("");
@@ -243,10 +303,12 @@ const PQRS = () => {
   // Filter PQRS by status and category
   const getFilteredPQRS = () => {
     return pqrsList.filter((pqrs) => {
+      const { id: normalizedStatusId } = getStatusDisplay(pqrs);
+
       const statusMatch =
         statusFilter === "all" ||
-        (pqrs.current_status_id &&
-          pqrs.current_status_id.toString() === statusFilter);
+        (normalizedStatusId &&
+          normalizedStatusId.toString() === statusFilter);
 
       const categoryMatch =
         categoryFilter === "all" ||
@@ -255,28 +317,6 @@ const PQRS = () => {
 
       return statusMatch && categoryMatch;
     });
-  };
-
-  // Get status name
-  const getStatusName = (statusId) => {
-    const statuses = {
-      1: "Pendiente",
-      2: "En proceso",
-      3: "Resuelto",
-      4: "Cerrado",
-    };
-    return statuses[statusId] || "Sin estado";
-  };
-
-  // Get status badge class
-  const getStatusBadgeClass = (statusId) => {
-    const classes = {
-      1: "badge bg-warning",
-      2: "badge bg-primary",
-      3: "badge bg-success",
-      4: "badge bg-secondary",
-    };
-    return classes[statusId] || "badge bg-light";
   };
 
   // Get category name
@@ -436,125 +476,125 @@ const PQRS = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredPQRS.map((pqrs) => (
-                    <tr key={pqrs.PQRS_id}>
-                      <td>
-                        <span className="fw-bold">{pqrs.PQRS_id}</span>
-                      </td>
-                      <td>
-                        <div
-                          className="text-truncate"
-                          style={{ maxWidth: "200px" }}
-                          title={pqrs.PQRS_subject}
-                        >
-                          {pqrs.PQRS_subject}
-                        </div>
-                      </td>
-                      <td>
-                        <span className="badge bg-secondary">
-                          {pqrs.PQRS_category_name ||
-                            getCategoryName(pqrs.PQRS_category_FK_ID)}
-                        </span>
-                      </td>
-                      <td>{pqrs.owner_name || `ID: ${pqrs.Owner_FK_ID}`}</td>
-                      <td>
-                        <span
-                          className={getStatusBadgeClass(
-                            pqrs.current_status_id
-                          )}
-                        >
-                          {getStatusName(pqrs.current_status_id)}
-                        </span>
-                      </td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            pqrs.PQRS_priority === "HIGH"
-                              ? "bg-danger"
-                              : pqrs.PQRS_priority === "MEDIUM"
-                              ? "bg-warning"
-                              : "bg-info"
-                          }`}
-                        >
-                          {pqrs.PQRS_priority}
-                        </span>
-                      </td>
-                      <td>
-                        {hasAttachments(pqrs) ? (
+                  filteredPQRS.map((pqrs) => {
+                    const statusDisplay = getStatusDisplay(pqrs);
+
+                    return (
+                      <tr key={pqrs.PQRS_id}>
+                        <td>
+                          <span className="fw-bold">{pqrs.PQRS_id}</span>
+                        </td>
+                        <td>
+                          <div
+                            className="text-truncate"
+                            style={{ maxWidth: "200px" }}
+                            title={pqrs.PQRS_subject}
+                          >
+                            {pqrs.PQRS_subject}
+                          </div>
+                        </td>
+                        <td>
+                          <span className="badge bg-secondary">
+                            {pqrs.PQRS_category_name ||
+                              getCategoryName(pqrs.PQRS_category_FK_ID)}
+                          </span>
+                        </td>
+                        <td>{pqrs.owner_name || `ID: ${pqrs.Owner_FK_ID}`}</td>
+                        <td>
+                          <span className={statusDisplay.badgeClass}>
+                            {statusDisplay.label}
+                          </span>
+                        </td>
+                        <td>
                           <span
-                            className="text-success"
-                            title={`${getAttachmentCount(
-                              pqrs
-                            )} archivo(s) adjunto(s)`}
+                            className={`badge ${
+                              pqrs.PQRS_priority === "HIGH"
+                                ? "bg-danger"
+                                : pqrs.PQRS_priority === "MEDIUM"
+                                ? "bg-warning"
+                                : "bg-info"
+                            }`}
                           >
-                            <i className="bi bi-paperclip me-1"></i>
-                            {getAttachmentCount(pqrs)}
+                            {pqrs.PQRS_priority}
                           </span>
-                        ) : (
-                          <span className="text-muted">
-                            <i className="bi bi-dash"></i>
-                          </span>
-                        )}
-                      </td>
-                      <td>
-                        <small className="text-muted">
-                          {new Date(pqrs.PQRS_createdAt).toLocaleDateString()}
-                        </small>
-                      </td>
-                      <td>
-                        <div className="btn-group">
-                          {/* View button - both roles can view */}
-                          <button
-                            className="btn btn-sm btn-outline-primary"
-                            onClick={() => handleView(pqrs)}
-                            title="Ver detalles"
-                          >
-                            <i className="bi bi-eye"></i>
-                          </button>
-
-                          {/* Admin-only actions */}
-                          {isAdminRole && (
-                            <>
-                              <button
-                                className="btn btn-sm btn-outline-success"
-                                onClick={() => handleUpdateStatus(pqrs)}
-                                title="Responder / Actualizar estado"
-                              >
-                                <i className="bi bi-reply me-1"></i>
-                                Responder
-                              </button>
-                              <button
-                                className="btn btn-sm btn-outline-warning"
-                                onClick={() => handleEdit(pqrs)}
-                                title="Editar"
-                              >
-                                <i className="bi bi-pencil"></i>
-                              </button>
-                              <button
-                                className="btn btn-sm btn-outline-danger"
-                                onClick={() => handleDelete(pqrs)}
-                                title="Eliminar"
-                              >
-                                <i className="bi bi-trash"></i>
-                              </button>
-                            </>
-                          )}
-
-                          {/* Owner can see status update button but disabled if not admin */}
-                          {isOwnerRole && !isAdminRole && (
-                            <button
-                              className="btn btn-sm btn-outline-secondary"
-                              disabled
-                              title="Solo el administrador puede responder"
+                        </td>
+                        <td>
+                          {hasAttachments(pqrs) ? (
+                            <span
+                              className="text-success"
+                              title={`${getAttachmentCount(
+                                pqrs
+                              )} archivo(s) adjunto(s)`}
                             >
-                              <i className="bi bi-clock-history me-1"></i>
-                              En proceso
-                            </button>
+                              <i className="bi bi-paperclip me-1"></i>
+                              {getAttachmentCount(pqrs)}
+                            </span>
+                          ) : (
+                            <span className="text-muted">
+                              <i className="bi bi-dash"></i>
+                            </span>
                           )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                        </td>
+                        <td>
+                          <small className="text-muted">
+                            {new Date(pqrs.PQRS_createdAt).toLocaleDateString()}
+                          </small>
+                        </td>
+                        <td>
+                          <div className="btn-group">
+                            {/* View button - both roles can view */}
+                            <button
+                              className="btn btn-sm btn-outline-primary"
+                              onClick={() => handleView(pqrs)}
+                              title="Ver detalles"
+                            >
+                              <i className="bi bi-eye"></i>
+                            </button>
+
+                            {/* Admin-only actions */}
+                            {isAdminRole && (
+                              <>
+                                <button
+                                  className="btn btn-sm btn-outline-success"
+                                  onClick={() => handleUpdateStatus(pqrs)}
+                                  title="Responder / Actualizar estado"
+                                >
+                                  <i className="bi bi-reply me-1"></i>
+                                  Responder
+                                </button>
+                                <button
+                                  className="btn btn-sm btn-outline-warning"
+                                  onClick={() => handleEdit(pqrs)}
+                                  title="Editar"
+                                >
+                                  <i className="bi bi-pencil"></i>
+                                </button>
+                                <button
+                                  className="btn btn-sm btn-outline-danger"
+                                  onClick={() => handleDelete(pqrs)}
+                                  title="Eliminar"
+                                >
+                                  <i className="bi bi-trash"></i>
+                                </button>
+                              </>
+                            )}
+
+                            {/* Owner can see status update button but disabled if not admin */}
+                            {isOwnerRole && !isAdminRole && (
+                              <button
+                                className="btn btn-sm btn-outline-secondary"
+                                disabled
+                                title="Solo el administrador puede responder"
+                              >
+                                <i className="bi bi-clock-history me-1"></i>
+                                En proceso
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

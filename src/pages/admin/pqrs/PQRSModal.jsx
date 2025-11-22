@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { useQuery, useQueryClient } from 'react-query';
 import { pqrsAPI, ownersAPI } from '../../../services/api';
@@ -19,6 +19,47 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
   const [showResponseForm, setShowResponseForm] = useState(false);
   const [adminResponse, setAdminResponse] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const resolveCurrentStatusId = (target) => {
+    if (!target) {
+      return undefined;
+    }
+
+    const candidates = [
+      target.current_status_id,
+      target.PQRS_tracking_status_FK_ID,
+      target.status_id,
+      target.PQRS_status_FK_ID,
+      target.statusId,
+      target.current_status?.id,
+      target.current_status?.status_id,
+      target.status?.id,
+      target.status?.status_id,
+    ];
+
+    for (const candidate of candidates) {
+      const parsed = Number(candidate);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+
+    return undefined;
+  };
+
+  const openResponseForm = useCallback((initialText = '') => {
+    if (!isAdminRole) {
+      toast.error('Solo los administradores pueden responder el PQRS');
+      return;
+    }
+    setAdminResponse(initialText);
+    setShowResponseForm(true);
+  }, [isAdminRole]);
+
+  const closeResponseForm = useCallback(() => {
+    setShowResponseForm(false);
+    setAdminResponse('');
+  }, []);
 
   // Fetch owners for dropdown
   const { data: ownersResponse = [], isLoading: ownersLoading, error: ownersError } = useQuery('owners', ownersAPI.getDetails);
@@ -123,10 +164,9 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
         });
       }
       setSelectedFiles([]);
-      setShowResponseForm(false);
-      setAdminResponse('');
+      closeResponseForm();
     }
-  }, [show, pqrs, mode, reset, isOwnerRole, user]);
+  }, [show, pqrs, mode, reset, isOwnerRole, user, closeResponseForm]);
 
   // Handle file selection
   const handleFileChange = (e) => {
@@ -211,6 +251,11 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
 
   // Handle admin response
   const handleAdminResponse = async () => {
+    if (!isAdminRole) {
+      toast.error('Solo los administradores pueden responder el PQRS');
+      return;
+    }
+
     if (!adminResponse.trim()) {
       toast.error('Por favor ingrese una respuesta');
       return;
@@ -218,28 +263,22 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
 
     try {
       setLoading(true);
+      const currentStatusId = resolveCurrentStatusId(pqrs);
+      const nextStatusId = currentStatusId === 3 ? 3 : 2;
       await pqrsAPI.updateStatus(pqrs.PQRS_id, {
-        status_id: 2, // Set to "En proceso" when responding
+        status_id: nextStatusId,
         admin_response: adminResponse.trim()
       });
       queryClient.invalidateQueries('pqrs');
       
       toast.success('Respuesta enviada exitosamente');
-      setShowResponseForm(false);
-      setAdminResponse('');
+      closeResponseForm();
       onSave && onSave(); // Refresh data
     } catch (error) {
       console.error('Error sending response:', error);
       toast.error(error.response?.data?.error || error.response?.data?.message || 'Error al enviar respuesta');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const toggleResponseForm = () => {
-    setShowResponseForm(!showResponseForm);
-    if (!showResponseForm) {
-      setAdminResponse('');
     }
   };
 
@@ -317,6 +356,11 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
 
     const renderViewMode = () => {
       const safePQRS = pqrs || {};
+      const currentStatusId = resolveCurrentStatusId(safePQRS);
+      const isResolvedStatus = currentStatusId === 3;
+      const canShowResponseButton =
+        isAdminRole && !showResponseForm && (!safePQRS.PQRS_answer || isResolvedStatus);
+      const responseButtonLabel = safePQRS.PQRS_answer ? 'Actualizar respuesta' : 'Responder';
 
       return (
         <div className="pqrs-details">
@@ -346,16 +390,16 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
                 <strong>Estado:</strong>
                 <span
                   className={`badge ms-2 ${
-                    safePQRS.current_status_id === 1
+                    currentStatusId === 1
                       ? 'bg-warning'
-                      : safePQRS.current_status_id === 2
+                      : currentStatusId === 2
                       ? 'bg-primary'
-                      : safePQRS.current_status_id === 3
+                      : currentStatusId === 3
                       ? 'bg-success'
                       : 'bg-secondary'
                   }`}
                 >
-                  {getStatusName(safePQRS.current_status_id)}
+                  {getStatusName(currentStatusId)}
                 </span>
               </p>
               <p>
@@ -411,22 +455,20 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
           <div className="mb-3">
             <div className="d-flex justify-content-between align-items-center mb-2">
               <h5>Respuesta del administrador:</h5>
-              {!safePQRS.PQRS_answer && !showResponseForm && (
+              {canShowResponseButton && (
                 <button
                   type="button"
                   className="btn btn-outline-primary btn-sm"
-                  onClick={toggleResponseForm}
+                  onClick={() => openResponseForm(safePQRS.PQRS_answer || '')}
                   disabled={loading}
                 >
                   <i className="bi bi-reply me-2"></i>
-                  Responder
+                  {responseButtonLabel}
                 </button>
               )}
             </div>
 
-            {safePQRS.PQRS_answer ? (
-              <div className="p-3 bg-light rounded">{safePQRS.PQRS_answer}</div>
-            ) : showResponseForm ? (
+              {isAdminRole && showResponseForm ? (
               <div className="border rounded p-3">
                 <div className="mb-3">
                   <label className="form-label" htmlFor="admin-response-textarea">
@@ -468,13 +510,15 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    onClick={toggleResponseForm}
+                    onClick={closeResponseForm}
                     disabled={loading}
                   >
                     Cancelar
                   </button>
                 </div>
               </div>
+              ) : safePQRS.PQRS_answer ? (
+              <div className="p-3 bg-light rounded">{safePQRS.PQRS_answer}</div>
             ) : (
               <div className="p-3 bg-light rounded text-muted">
                 <i className="bi bi-info-circle me-2"></i>

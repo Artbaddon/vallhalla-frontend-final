@@ -1,5 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { reservationsAPI, facilitiesAPI, reservationTypesAPI, reservationStatusAPI, ownersAPI } from '../../../services/apiService';
+import {
+  reservationsAPI,
+  reservationTypesAPI,
+  reservationStatusAPI,
+  ownersAPI,
+} from '../../../services/apiService';
 import { useAuth } from '../../../contexts/AuthContext';
 import ReservationModal from './ReservationModal';
 import './Reservations.css';
@@ -9,7 +14,6 @@ const Reservations = () => {
   const isOwner = user?.roleName === 'Propietario' || user?.roleId === 3;
   
   const [reservations, setReservations] = useState([]);
-  const [facilities, setFacilities] = useState([]);
   const [reservationTypes, setReservationTypes] = useState([]);
   const [reservationStatus, setReservationStatus] = useState([]);
   const [owners, setOwners] = useState([]);
@@ -32,8 +36,31 @@ const Reservations = () => {
   }, []);
 
   useEffect(() => {
-    // Update occupied dates when reservations change
-    updateOccupiedDates();
+    const occupied = reservations.map((reservation) => {
+      const startDate = new Date(reservation.Reservation_start_time);
+      const endDate = new Date(reservation.Reservation_end_time);
+
+      return {
+        date: startDate.toISOString().split('T')[0],
+        startTime: startDate.toLocaleTimeString('es-ES', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        endTime: endDate.toLocaleTimeString('es-ES', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        tooltip: `Reservado: ${startDate.toLocaleTimeString('es-ES', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })} - ${endDate.toLocaleTimeString('es-ES', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}`,
+        reservation,
+      };
+    });
+    setOccupiedDates(occupied);
   }, [reservations]);
 
   const loadData = async () => {
@@ -45,16 +72,14 @@ const Reservations = () => {
       const token = localStorage.getItem('token');
       console.log('Token exists:', !!token);
 
-      const [reservationsRes, facilitiesRes, typesRes, statusRes, ownersRes] = await Promise.all([
+      const [reservationsRes, typesRes, statusRes, ownersRes] = await Promise.all([
         reservationsAPI.getAll(),
-        facilitiesAPI.getAll(),
         reservationTypesAPI.getAll(),
         reservationStatusAPI.getAll(),
-        ownersAPI.getDetails()
+        ownersAPI.getDetails(),
       ]);
 
       console.log('Reservations API Response:', reservationsRes);
-      console.log('Facilities API Response:', facilitiesRes);
       console.log('Types API Response:', typesRes);
       console.log('Status API Response:', statusRes);
       console.log('Owners API Response:', ownersRes);
@@ -62,10 +87,6 @@ const Reservations = () => {
       // Handle reservations data
       const reservationsData = reservationsRes?.data || reservationsRes?.reservations || reservationsRes || [];
       setReservations(Array.isArray(reservationsData) ? reservationsData : []);
-
-      // Handle facilities data
-      const facilitiesData = facilitiesRes?.data || facilitiesRes?.facilities || facilitiesRes || [];
-      setFacilities(Array.isArray(facilitiesData) ? facilitiesData : []);
 
       // Handle types data
       const typesData = typesRes?.data || typesRes?.types || typesRes || [];
@@ -95,22 +116,6 @@ const Reservations = () => {
     } finally {
       setLoading(false);
     }
-  };
-
-  const updateOccupiedDates = () => {
-    const occupied = reservations.map(reservation => {
-      const startDate = new Date(reservation.Reservation_start_time);
-      const endDate = new Date(reservation.Reservation_end_time);
-      
-      return {
-        date: startDate.toISOString().split('T')[0],
-        startTime: startDate.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
-        endTime: endDate.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
-        tooltip: `Reservado: ${startDate.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} - ${endDate.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}`,
-        reservation: reservation
-      };
-    });
-    setOccupiedDates(occupied);
   };
 
   const handleCreate = (dateStr = null) => {
@@ -479,7 +484,6 @@ const Reservations = () => {
           mode={modalMode}
           reservation={selectedReservation}
           selectedDate={selectedDate}
-          facilities={facilities}
           reservationTypes={reservationTypes}
           reservationStatus={reservationStatus}
           owners={owners}

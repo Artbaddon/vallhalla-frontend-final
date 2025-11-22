@@ -7,9 +7,8 @@ const ReservationModal = ({
   mode, 
   reservation,
   selectedDate, // Fecha seleccionada del calendario
-  facilities, 
   reservationTypes, 
-  reservationStatus, 
+  reservationStatus = [], 
   owners, 
   onClose, 
   onSave 
@@ -20,7 +19,6 @@ const ReservationModal = ({
   const [formData, setFormData] = useState({
     owner_id: '',
     type_id: '',
-    facility_id: '',
     start_date: '',
     end_date: '',
     description: '',
@@ -47,7 +45,6 @@ const ReservationModal = ({
         setFormData({
           owner_id: reservation.Owner_FK_ID || '',
           type_id: reservation.Reservation_type_FK_ID || '',
-          facility_id: reservation.Facility_FK_ID || '',
           start_date: startDate,
           end_date: endDate,
           description: reservation.Reservation_description || '',
@@ -84,7 +81,6 @@ const ReservationModal = ({
         setFormData({
           owner_id: autoOwnerId,
           type_id: '',
-          facility_id: '',
           start_date: autoStartDate,
           end_date: '',
           description: '',
@@ -139,9 +135,6 @@ const ReservationModal = ({
     if (!formData.type_id) {
       newErrors.type_id = 'Tipo de reserva es requerido';
     }
-    if (!formData.facility_id) {
-      newErrors.facility_id = 'Instalación es requerida';
-    }
     if (!formData.start_date) {
       newErrors.start_date = 'Fecha de inicio es requerida';
     }
@@ -178,7 +171,6 @@ const ReservationModal = ({
     try {
       const submitData = {
         type_id: parseInt(formData.type_id),
-        facility_id: parseInt(formData.facility_id),
         start_date: new Date(formData.start_date).toISOString(),
         end_date: new Date(formData.end_date).toISOString(),
         description: formData.description || null
@@ -213,7 +205,7 @@ const ReservationModal = ({
       // Handle specific error messages
       if (error.response?.data?.error) {
         if (error.response.data.error.includes('already reserved')) {
-          setErrors({ facility_id: 'Esta instalación ya está reservada para el período seleccionado' });
+          setErrors({ general: 'Esta instalación ya está reservada para el período seleccionado' });
         } else {
           setErrors({ general: error.response.data.error });
         }
@@ -304,14 +296,11 @@ const ReservationModal = ({
     return type ? type.Reservation_type_name : 'N/A';
   };
 
-  const getFacilityName = (facilityId) => {
-    const facility = facilities.find(f => f.Facility_id === facilityId);
-    return facility ? facility.Facility_name : 'N/A';
-  };
-
-  const getStatusName = (statusId) => {
-    const status = reservationStatus.find(s => s.Reservation_status_id === statusId);
-    return status ? status.Reservation_status_name : 'N/A';
+  const getStatusName = (statusId, fallback = 'N/A') => {
+    const status = reservationStatus.find(
+      (s) => s.Reservation_status_id === statusId,
+    );
+    return status ? status.Reservation_status_name : fallback;
   };
 
   if (!show) return null;
@@ -360,13 +349,15 @@ const ReservationModal = ({
                           <p className="mb-0">{getTypeName(reservation?.Reservation_type_FK_ID)}</p>
                         </div>
                         <div className="mb-3">
-                          <label className="form-label fw-bold">Instalación:</label>
-                          <p className="mb-0">{getFacilityName(reservation?.Facility_FK_ID)}</p>
-                        </div>
-                        <div className="mb-3">
                           <label className="form-label fw-bold">Estado:</label>
                           <div>
-                            {getStatusBadge(reservation?.Reservation_status_FK_ID, getStatusName(reservation?.Reservation_status_FK_ID))}
+                            {getStatusBadge(
+                              reservation?.Reservation_status_FK_ID,
+                              getStatusName(
+                                reservation?.Reservation_status_FK_ID,
+                                reservation?.Reservation_status_name,
+                              ),
+                            )}
                           </div>
                         </div>
                       </div>
@@ -450,27 +441,6 @@ const ReservationModal = ({
                     </select>
                     {errors.type_id && (
                       <div className="invalid-feedback">{errors.type_id}</div>
-                    )}
-                  </div>
-
-                  <div className="col-md-6">
-                    <label className="form-label">Instalación *</label>
-                    <select
-                      className={`form-select ${errors.facility_id ? 'is-invalid' : ''}`}
-                      name="facility_id"
-                      value={formData.facility_id}
-                      onChange={handleInputChange}
-                      disabled={loading}
-                    >
-                      <option value="">Seleccione una instalación</option>
-                      {facilities.map(facility => (
-                        <option key={`facility-${facility.Facility_id}`} value={facility.Facility_id}>
-                          {facility.Facility_name}
-                        </option>
-                      ))}
-                    </select>
-                    {errors.facility_id && (
-                      <div className="invalid-feedback">{errors.facility_id}</div>
                     )}
                   </div>
 

@@ -44,7 +44,6 @@ const DashboardHome = () => {
         'pqrs',
         'notifications',
         'parking',
-        'pets',
         'visitors',
         'facilities',
         'profile',
@@ -58,7 +57,7 @@ const DashboardHome = () => {
     }
 
     if (roleKey === 'OWNER') {
-      const ownerOrder = ['payments', 'reservations', 'surveys', 'pets', 'pqrs', 'notifications', 'profile'];
+      const ownerOrder = ['payments', 'reservations', 'surveys', 'pqrs', 'notifications', 'profile'];
       return pick(ownerOrder);
     }
 
@@ -119,7 +118,7 @@ const DashboardHome = () => {
                 <div className="card-content">
                   <div className="card-text">
                     <h3 className="card-title">{card.label}</h3>
-                    {card.highlight && <span className="card-badge">ACCESO RÁPIDO</span>}
+        
                   </div>
                   <div className="card-arrow">
                     <i className="bi bi-arrow-right"></i>

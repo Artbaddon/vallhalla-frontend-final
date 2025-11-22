@@ -33,8 +33,15 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    // Log errors in development
-    if (import.meta.env.DEV) {
+    const status = error.response?.status;
+    const requestUrl = error.config?.url || "";
+    const isExpected404 =
+      status === 404 &&
+      (["/surveys/my/answered", "/surveys/my/pending"].some((endpoint) =>
+        requestUrl.includes(endpoint)
+      ));
+
+    if (import.meta.env.DEV && !isExpected404) {
       console.error("API Error:", error.response || error);
     }
 
@@ -710,16 +717,26 @@ export const notificationsAPI = {
     const response = await api.get(`/notifications/${id}`);
     return response.data;
   },
+  getForRecipient: async (recipientId, recipientType = "user") => {
+    const response = await api.get(
+      `/notifications/recipient/${recipientId}/${recipientType}`
+    );
+    return response.data;
+  },
   getByUser: async (userId) => {
-    const response = await api.get(`/notifications/user/${userId}`);
+    const response = await api.get(
+      `/notifications/recipient/${userId}/user`
+    );
     return response.data;
   },
   getByType: async (typeId) => {
     const response = await api.get(`/notifications/type/${typeId}`);
     return response.data;
   },
-  getUnread: async (userId) => {
-    const response = await api.get(`/notifications/unread/${userId}`);
+  getUnread: async (recipientId, recipientType = "user") => {
+    const response = await api.get(
+      `/notifications/unread/${recipientId}/${recipientType}`
+    );
     return response.data;
   },
   getStats: async () => {
@@ -833,37 +850,39 @@ export const surveyAPI = {
     const response = await api.post("/questions", data);
     return response.data;
   },
-  submitAnswer: async (answers) => {
-    // Endpoint: POST /answers
-    // Backend expects INDIVIDUAL requests for each answer
-    // Format: {survey_id, question_id, user_id, value}
-    console.log('📡 Sending answers to backend (one by one):', answers);
-    
-    const results = [];
-    
-    // Send each answer individually
-    for (const answer of answers) {
-      console.log('📤 Sending individual answer:', answer);
-      try {
-        const response = await api.post("/answers", answer);
-        console.log('✅ Answer saved:', response.data);
-        results.push(response.data);
-      } catch (error) {
-        console.error('❌ Error saving answer:', answer, error.response?.data);
-        throw error; // Stop on first error
-      }
-    }
-    
-    console.log('✅ All answers submitted successfully!');
-    return { success: true, results };
+  submitAnswer: async (surveyId, answers) => {
+    // Endpoint: POST /surveys/:id/answer
+    // `answers` must be an array of { question_id, value }
+    // Backend resolves the authenticated user and stores all answers atomically
+    console.log('📡 Sending answers to backend:', { surveyId, answers });
+
+    const response = await api.post(`/surveys/${surveyId}/answer`, {
+      answers,
+    });
+
+    return response.data;
   },
   getMyAnsweredSurveys: async () => {
-    const response = await api.get("/surveys/my-answered");
-    return response.data;
+    try {
+      const response = await api.get("/surveys/my/answered");
+      return response.data;
+    } catch (error) {
+      if (error.response?.status === 404) {
+        return { success: false, data: [], count: 0 };
+      }
+      throw error;
+    }
   },
   getMyPendingSurveys: async () => {
-    const response = await api.get("/surveys/my-pending");
-    return response.data;
+    try {
+      const response = await api.get("/surveys/my/pending");
+      return response.data;
+    } catch (error) {
+      if (error.response?.status === 404) {
+        return { success: false, data: [], count: 0 };
+      }
+      throw error;
+    }
   },
   getStats: async (id) => {
     // Correct endpoint: /answers/survey/:id
@@ -871,23 +890,32 @@ export const surveyAPI = {
     return response.data;
   },
   checkIfAnswered: async (surveyId) => {
-    // Check if current user has already answered this survey
-    const response = await api.get(`/answers/survey/${surveyId}`);
-    const answers = response.data || response || [];
-    
-    // Get current user from localStorage or context
-    const authData = localStorage.getItem('auth');
-    if (!authData) return false;
-    
-    const user = JSON.parse(authData).user;
-    if (!user) return false;
-    
-    // Check if any answer belongs to current user
-    const userAnswers = Array.isArray(answers) 
-      ? answers.filter(a => a.user_id === user.User_id || a.user_id === user.id)
-      : [];
-    
-    return userAnswers.length > 0;
+    try {
+      const answeredResponse = await surveyAPI.getMyAnsweredSurveys();
+
+      const answeredList = Array.isArray(answeredResponse?.data)
+        ? answeredResponse.data
+        : Array.isArray(answeredResponse)
+          ? answeredResponse
+          : [];
+
+      if (!answeredList.length) {
+        return false;
+      }
+
+      const targetId = String(surveyId);
+
+      return answeredList.some((answered) => {
+        const candidateId = answered.survey_id ?? answered.Survey_id ?? answered.id ?? answered.surveyId;
+        return candidateId != null && String(candidateId) === targetId;
+      });
+    } catch (error) {
+      if (error.response?.status === 404) {
+        return false;
+      }
+      console.error('SurveyAPI.checkIfAnswered error:', error.response?.data || error);
+      return false;
+    }
   },
   createWithQuestions: async (data) => {
     const response = await api.post("/surveys/with-questions", data);

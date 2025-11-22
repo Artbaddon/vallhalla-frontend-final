@@ -151,14 +151,12 @@ const SurveyResponseModal = ({ show, survey, onClose, onSubmit }) => {
       // Format answers for backend - each answer is a separate object
       // Backend expects: {survey_id, question_id, user_id, value}
       const formattedAnswers = Object.entries(answers).map(([questionId, answer]) => ({
-        survey_id: survey.survey_id,
-        question_id: parseInt(questionId),
-        // user_id will be added by backend from auth token
+        question_id: parseInt(questionId, 10),
         value: Array.isArray(answer) ? answer.join(', ') : String(answer)
       }));
 
       console.log('✅ Formatted answers:', formattedAnswers);
-      await onSubmit(formattedAnswers);
+      await onSubmit(survey.survey_id, formattedAnswers);
     } catch (err) {
       console.error('❌ Error submitting answers:', err);
       alert('Error al enviar las respuestas. Por favor intente de nuevo.');

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import Modal from 'react-modal';
 import './OwnerModal.css';
+import { apartmentsAPI } from '../../../services/api';
 
 // Set modal app element for accessibility
 Modal.setAppElement('#root');
@@ -35,6 +36,8 @@ const OwnerModal = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isTenant, setIsTenant] = useState(false);
+  const [apartmentPrefill, setApartmentPrefill] = useState(null);
+  const [apartmentPrefillLoading, setApartmentPrefillLoading] = useState(false);
 
   const {
     register,
@@ -48,14 +51,163 @@ const OwnerModal = ({
   const selectedTowerValue = watch('tower_id');
   const selectedApartmentValue = watch('apartment_id');
 
+  const ownerApartmentId =
+    owner?.apartmentId ??
+    owner?.apartment_id ??
+    owner?.Apartment_FK_ID ??
+    owner?.Apartment_id ??
+    null;
+  const ownerApartmentNumber =
+    owner?.apartment ??
+    owner?.Apartment_number ??
+    owner?.apartmentNumber ??
+    '';
+  const ownerTowerId =
+    owner?.towerId ?? owner?.tower_id ?? owner?.Tower_FK_ID ?? owner?.Tower_id ?? null;
+  const ownerTowerName =
+    owner?.tower ?? owner?.Tower_name ?? owner?.towerName ?? '';
+  const hasOwner = Boolean(owner);
+
+  useEffect(() => {
+    let active = true;
+
+    if (!show || !hasOwner) {
+      setApartmentPrefill(null);
+      setApartmentPrefillLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    if (!ownerApartmentId) {
+      setApartmentPrefill(null);
+      setApartmentPrefillLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    setApartmentPrefillLoading(true);
+
+    (async () => {
+      try {
+        const response = await apartmentsAPI.getById(ownerApartmentId);
+        if (!active) return;
+        const apartmentData = response?.apartment ?? response ?? {};
+
+        setApartmentPrefill({
+          id:
+            apartmentData.Apartment_id ??
+            apartmentData.id ??
+            ownerApartmentId,
+          number:
+            apartmentData.Apartment_number ??
+            apartmentData.apartment_number ??
+            ownerApartmentNumber ??
+            '',
+          towerId:
+            apartmentData.Tower_FK_ID ??
+            apartmentData.tower_id ??
+            apartmentData.Tower_id ??
+            ownerTowerId ??
+            null,
+          towerName:
+            apartmentData.Tower_name ??
+            apartmentData.tower_name ??
+            ownerTowerName ??
+            '',
+        });
+      } catch (error) {
+        if (!active) return;
+        console.error('OwnerModal: error fetching apartment details', error);
+        setApartmentPrefill(null);
+      } finally {
+        if (active) {
+          setApartmentPrefillLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [show, hasOwner, ownerApartmentId, ownerApartmentNumber, ownerTowerId, ownerTowerName]);
+
+  const towersWithPrefill = useMemo(() => {
+    if (!apartmentPrefill?.towerId && !apartmentPrefill?.towerName) {
+      return towers;
+    }
+
+    const normalizedId =
+      apartmentPrefill.towerId != null ? String(apartmentPrefill.towerId) : null;
+    const normalizedName = apartmentPrefill.towerName?.toLowerCase() ?? '';
+
+    const exists = towers.some((tower) => {
+      const towerIdMatch =
+        normalizedId != null &&
+        ((tower.id != null && String(tower.id) === normalizedId) ||
+          (tower.value != null && String(tower.value) === normalizedId));
+      const towerNameMatch =
+        normalizedName && tower.name?.toLowerCase() === normalizedName;
+      return towerIdMatch || towerNameMatch;
+    });
+
+    if (exists) return towers;
+
+    const fallbackValue = normalizedId ?? apartmentPrefill.towerName ?? '';
+    if (!fallbackValue) return towers;
+
+    return [
+      ...towers,
+      {
+        id: normalizedId != null ? apartmentPrefill.towerId : null,
+        name: apartmentPrefill.towerName || fallbackValue,
+        value: fallbackValue,
+      },
+    ];
+  }, [towers, apartmentPrefill]);
+
+  const apartmentsWithPrefill = useMemo(() => {
+    if (!apartmentPrefill?.id) {
+      return apartments;
+    }
+
+    const normalizedId = String(apartmentPrefill.id);
+    const exists = apartments.some((apartment) => {
+      const matchesId =
+        (apartment.id != null && String(apartment.id) === normalizedId) ||
+        (apartment.value != null && String(apartment.value) === normalizedId);
+      return matchesId;
+    });
+
+    if (exists) return apartments;
+
+    return [
+      ...apartments,
+      {
+        id: apartmentPrefill.id,
+        number: apartmentPrefill.number || `Apartamento ${normalizedId}`,
+        value: normalizedId,
+        towerId: apartmentPrefill.towerId,
+        towerName: apartmentPrefill.towerName,
+        towerValue:
+          apartmentPrefill.towerId != null
+            ? String(apartmentPrefill.towerId)
+            : apartmentPrefill.towerName,
+      },
+    ];
+  }, [apartments, apartmentPrefill]);
+
   const filteredApartments = useMemo(() => {
-    if (!selectedTowerValue) return apartments;
-    return apartments.filter((apartment) => {
+    if (!selectedTowerValue) return apartmentsWithPrefill;
+    return apartmentsWithPrefill.filter((apartment) => {
       if (!apartment) return false;
       if (!apartment.towerValue) return true;
       return apartment.towerValue === selectedTowerValue;
     });
-  }, [apartments, selectedTowerValue]);
+  }, [apartmentsWithPrefill, selectedTowerValue]);
+
+  const isReferenceBusy = referenceLoading || apartmentPrefillLoading;
 
   useEffect(() => {
     setIsOpen(show);
@@ -68,11 +220,15 @@ const OwnerModal = ({
       return;
     }
 
-    // Debug logs to see what data we're receiving
+    if (apartmentPrefillLoading) {
+      return;
+    }
+
     if (import.meta.env.DEV && owner) {
       console.log('🔍 OwnerModal Debug - Owner object:', owner);
-      console.log('🔍 Available towers:', towers);
-      console.log('🔍 Available apartments:', apartments);
+      console.log('🔍 Towers in scope:', towersWithPrefill);
+      console.log('🔍 Apartments in scope:', apartmentsWithPrefill);
+      console.log('🔍 Prefetched apartment:', apartmentPrefill);
     }
 
     const normalizeDate = (value) => {
@@ -88,13 +244,17 @@ const OwnerModal = ({
 
     const resolveTowerValue = () => {
       if (!owner) return '';
-      
-      // Try all possible property names for tower ID
-      const towerId = owner.towerId ?? owner.tower_id ?? owner.Tower_FK_ID ?? owner.Tower_id;
-      
+
+      const towerId =
+        apartmentPrefill?.towerId ??
+        owner.towerId ??
+        owner.tower_id ??
+        owner.Tower_FK_ID ??
+        owner.Tower_id;
+
       if (towerId != null) {
         const idString = String(towerId);
-        const towerById = towers.find(
+        const towerById = towersWithPrefill.find(
           (tower) => tower.id != null && String(tower.id) === idString,
         );
         if (towerById) {
@@ -104,11 +264,14 @@ const OwnerModal = ({
           return towerById.value;
         }
       }
-      
-      // Try matching by name
-      const towerName = owner.tower ?? owner.Tower_name ?? owner.towerName;
+
+      const towerName =
+        apartmentPrefill?.towerName ??
+        owner.tower ??
+        owner.Tower_name ??
+        owner.towerName;
       if (towerName) {
-        const towerByName = towers.find(
+        const towerByName = towersWithPrefill.find(
           (tower) => tower.name?.toLowerCase() === String(towerName).toLowerCase(),
         );
         if (towerByName) {
@@ -118,7 +281,7 @@ const OwnerModal = ({
           return towerByName.value;
         }
       }
-      
+
       if (import.meta.env.DEV) {
         console.log('❌ Tower not resolved. towerId:', towerId, 'towerName:', towerName);
       }
@@ -129,17 +292,20 @@ const OwnerModal = ({
 
     const resolveApartmentValue = (towerValue) => {
       if (!owner) return '';
-      
-      // Try all possible property names for apartment ID
-      const apartmentId = owner.apartmentId ?? owner.apartment_id ?? owner.Apartment_FK_ID ?? owner.Apartment_id;
-      
+
+      const apartmentId =
+        apartmentPrefill?.id ??
+        owner.apartmentId ??
+        owner.apartment_id ??
+        owner.Apartment_FK_ID ??
+        owner.Apartment_id;
+
       if (apartmentId != null) {
         const idString = String(apartmentId);
-        const apartmentById = apartments.find(
+        const apartmentById = apartmentsWithPrefill.find(
           (apartment) => apartment.id != null && String(apartment.id) === idString,
         );
         if (apartmentById) {
-          // Verify it belongs to the selected tower if tower is set
           if (!towerValue || !apartmentById.towerValue || apartmentById.towerValue === towerValue) {
             if (import.meta.env.DEV) {
               console.log('✅ Apartment matched by ID:', idString, '→', apartmentById.value);
@@ -148,11 +314,14 @@ const OwnerModal = ({
           }
         }
       }
-      
-      // Try matching by number
-      const apartmentNumber = owner.apartment ?? owner.Apartment_number ?? owner.apartmentNumber;
+
+      const apartmentNumber =
+        apartmentPrefill?.number ??
+        owner.apartment ??
+        owner.Apartment_number ??
+        owner.apartmentNumber;
       if (apartmentNumber) {
-        const apartmentByNumber = apartments.find((apartment) => {
+        const apartmentByNumber = apartmentsWithPrefill.find((apartment) => {
           if (!apartment?.number) return false;
           const matchesNumber =
             String(apartment.number).toLowerCase() ===
@@ -168,7 +337,7 @@ const OwnerModal = ({
           return apartmentByNumber.value;
         }
       }
-      
+
       if (import.meta.env.DEV) {
         console.log('❌ Apartment not resolved. apartmentId:', apartmentId, 'apartmentNumber:', apartmentNumber);
       }
@@ -213,11 +382,19 @@ const OwnerModal = ({
     });
 
     setIsTenant(tenantFlag);
-  }, [show, owner, towers, apartments, reset]);
+  }, [
+    show,
+    owner,
+    apartmentPrefill,
+    apartmentPrefillLoading,
+    towersWithPrefill,
+    apartmentsWithPrefill,
+    reset,
+  ]);
 
   useEffect(() => {
     if (!selectedApartmentValue) return;
-    const apartment = apartments.find((item) => item?.value === selectedApartmentValue);
+    const apartment = apartmentsWithPrefill.find((item) => item?.value === selectedApartmentValue);
     if (
       apartment &&
       apartment.towerValue &&
@@ -225,7 +402,12 @@ const OwnerModal = ({
     ) {
       setValue('apartment_id', '');
     }
-  }, [apartments, selectedApartmentValue, selectedTowerValue, setValue]);
+  }, [
+    apartmentsWithPrefill,
+    selectedApartmentValue,
+    selectedTowerValue,
+    setValue,
+  ]);
 
   const handleClose = () => {
     setIsOpen(false);
@@ -235,8 +417,10 @@ const OwnerModal = ({
   };
 
   const onSubmitForm = (data) => {
-    const selectedTower = towers.find((tower) => tower?.value === data.tower_id);
-    const selectedApartment = apartments.find(
+    const selectedTower = towersWithPrefill.find(
+      (tower) => tower?.value === data.tower_id,
+    );
+    const selectedApartment = apartmentsWithPrefill.find(
       (apartment) => apartment?.value === data.apartment_id,
     );
     // Build payload and omit null/empty fields so backend validators don't reject them
@@ -301,7 +485,7 @@ const OwnerModal = ({
 
       <form onSubmit={handleSubmit(onSubmitForm)}>
         <div className="modal-body">
-          {referenceLoading && (
+          {isReferenceBusy && (
             <div className="alert alert-info py-2 px-3 mb-3">
               Cargando información de torres y apartamentos...
             </div>
@@ -570,11 +754,11 @@ const OwnerModal = ({
                 <select
                   id="tower_id"
                   className="form-select"
-                  disabled={referenceLoading || !towers.length}
+                  disabled={isReferenceBusy || !towersWithPrefill.length}
                   {...register('tower_id')}
                 >
                   <option value="">Seleccione una torre</option>
-                  {towers.map((tower) => (
+                  {towersWithPrefill.map((tower) => (
                     <option key={tower.value} value={tower.value}>
                       {tower.name}
                     </option>
@@ -592,8 +776,8 @@ const OwnerModal = ({
                   id="apartment_id"
                   className="form-select"
                   disabled={
-                    referenceLoading ||
-                    (!!towers.length && !selectedTowerValue)
+                    isReferenceBusy ||
+                    (!!towersWithPrefill.length && !selectedTowerValue)
                   }
                   {...register('apartment_id')}
                 >

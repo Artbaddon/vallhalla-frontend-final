@@ -371,7 +371,7 @@ const Apartments = () => {
           </div>
           <div className="mb-0">
             <label className="form-label fw-bold">Propietario:</label>
-            <p>{data?.owner_name ?? 'N/A'}</p>
+            <p>{data?.owner_name ?? 'Sin propietario'}</p>
           </div>
         </div>
       );
@@ -446,7 +446,7 @@ const Apartments = () => {
         </div>
         <div className="mb-0">
           <label htmlFor="owner_id" className="form-label">
-            Propietario
+            Propietario <span className="text-muted">(opcional)</span>
           </label>
           <select
             id="owner_id"
@@ -459,7 +459,7 @@ const Apartments = () => {
             }
             disabled={ownersQuery.isLoading && !owners.length}
           >
-            <option value="">Seleccione un propietario</option>
+            <option value="">Sin propietario asignado</option>
             {owners.map((owner) => (
               <option
                 key={`owner-${owner.id ?? owner.value ?? owner.name}`}
@@ -501,7 +501,7 @@ const Apartments = () => {
     {
       key: 'owner_name',
       header: 'Propietario',
-      render: (apartment) => apartment.owner_name ?? 'N/A',
+      render: (apartment) => apartment.owner_name ?? 'Sin propietario',
     },
     {
       key: 'actions',
