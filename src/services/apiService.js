@@ -572,17 +572,13 @@ export const parkingAPI = {
     return response.data;
   },
   reserve: async (data) => {
-    const response = await api.post("/parking/reserve", data);
+    const response = await api.put("/parking/action/reserve", data);
     return response.data;
   },
   getMySpots: async () => {
     const response = await api.get("/parking/my-spots");
     return response.data;
   },
-  pay: async (data) => {
-    const response = await api.post("/parking/pay", data);
-    return response.data;
-  }
 };
 
 /**
@@ -957,5 +953,36 @@ export const guardsAPI = {
     return response.data;
   },
 };
+
+export const priceApi = {
+  getAll: async () => {
+    const response = await api.get("/servicePricing/");
+    return response.data;
+  },
+  getById: async (id) => {
+    const response = await api.get(`/servicePricing/${id}`);
+    return response.data;
+  },
+  parkingPrice: async (id) => {
+    const response = await api.post(`/servicePricing/vehicle/${id}`);
+    return response.data;
+  },
+   parkingPrice: async (id) => {
+    const response = await api.post(`/servicePricing/reservation/${id}`);
+    return response.data;
+  },
+  create: async (data) => {
+    const response = await api.post("/servicePricing/", data);
+    return response.data;
+  },
+  update: async (id, data) => {
+    const response = await api.put(`/servicePricing/${id}`, data);
+    return response.data;
+  },
+  delete: async (id) => {
+    const response = await api.delete(`/servicePricing/${id}`);
+    return response.data;
+  },
+}
 
 export default api;
