@@ -68,7 +68,9 @@ const Owners = () => {
 
   // Mapea el array crudo a un formato limpio y consistente para frontend
   const owners = useMemo(() => {
-    return ownersRaw.map((owner) => {
+    const seen = new Set();
+
+    return ownersRaw.reduce((acc, owner) => {
       const rawFirst = owner.Owner_first_name || owner.first_name || "";
       const rawLast = owner.Owner_last_name || owner.last_name || "";
       const normalizedFullName = (owner.Profile_fullName || "").trim();
@@ -94,7 +96,7 @@ const Owners = () => {
       const apartmentNumber =
         owner.Apartment_number || owner.apartment_number || owner.apartment || "";
 
-      return {
+      const normalizedOwner = {
         id: owner.Owner_id,
         userId: owner.User_FK_ID,
         isTenant: Boolean(owner.Owner_is_tenant),
@@ -126,7 +128,22 @@ const Owners = () => {
         apartment: apartmentNumber,
         apartmentId,
       };
-    });
+      const uniqueKey =
+        owner.Owner_id ??
+        owner.User_FK_ID ??
+        owner.Users_email ??
+        owner.Profile_document_number ??
+        `${normalizedOwner.firstName}-${normalizedOwner.lastName}`;
+
+      // Skip duplicated rows originating from backend joins
+      if (seen.has(uniqueKey)) {
+        return acc;
+      }
+
+      seen.add(uniqueKey);
+      acc.push(normalizedOwner);
+      return acc;
+    }, []);
   }, [ownersRaw]);
 
   const towers = useMemo(() => {
@@ -448,7 +465,7 @@ const Owners = () => {
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-info btn-sm"
+                            className="btn btn-outline-secondary btn-sm"
                             onClick={() => handleEdit(owner)}
                             title="Editar"
                           >
