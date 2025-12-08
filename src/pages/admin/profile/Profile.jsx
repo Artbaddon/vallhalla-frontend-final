@@ -330,6 +330,7 @@ const Profile = () => {
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const fileInputRef = useRef(null);
   const [photoPreview, setPhotoPreview] = useState(defaultAvatar);
+  const [photoFile, setPhotoFile] = useState(null);
 
   const {
     data: rawProfile,
@@ -375,6 +376,7 @@ const Profile = () => {
   useEffect(() => {
     resetProfileForm(profileDefaults);
     setPhotoPreview(profileDefaults.photoUrl || defaultAvatar);
+    setPhotoFile(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -479,6 +481,7 @@ const Profile = () => {
       const result = typeof reader.result === 'string' ? reader.result : '';
       setPhotoPreview(result || defaultAvatar);
       setProfileValue('photoUrl', result, { shouldDirty: true });
+      setPhotoFile(file);
     };
     reader.readAsDataURL(file);
   };
@@ -486,6 +489,7 @@ const Profile = () => {
   const handlePhotoRemove = () => {
     setPhotoPreview(defaultAvatar);
     setProfileValue('photoUrl', '', { shouldDirty: true });
+    setPhotoFile(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -512,15 +516,45 @@ const Profile = () => {
     }
     const payload = buildUpdatePayload(values);
     const profileId = profile.profileId || profile.id;
+    if (photoFile && Object.prototype.hasOwnProperty.call(payload, 'photo_url')) {
+      delete payload.photo_url; // backend prioritizes Profile_photo when photo_url is absent
+    }
     console.log('📤 Update Payload:', payload);
     console.log('📤 Profile ID:', profileId);
-    await updateProfileMutation.mutateAsync({ profileId, payload });
-    setIsEditingProfile(false); // Salir del modo edición después de guardar
+
+    let requestPayload = payload;
+
+    if (photoFile) {
+      const formData = new FormData();
+      Object.entries(payload).forEach(([key, value]) => {
+        if (value === undefined) {
+          return;
+        }
+        if (value === null) {
+          formData.append(key, '');
+          return;
+        }
+        formData.append(key, value);
+      });
+      formData.append('profile_photo', photoFile);
+      requestPayload = formData;
+    }
+
+    try {
+      await updateProfileMutation.mutateAsync({ profileId, payload: requestPayload });
+      if (photoFile) {
+        setPhotoFile(null);
+      }
+      setIsEditingProfile(false); // Salir del modo edición después de guardar
+    } catch (error) {
+      console.error('❌ Error updating profile payload:', error);
+    }
   };
   
   const handleCancelEdit = () => {
     resetProfileForm(profileDefaults); // Restaurar valores originales
     setPhotoPreview(profileDefaults.photoUrl || defaultAvatar);
+    setPhotoFile(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }

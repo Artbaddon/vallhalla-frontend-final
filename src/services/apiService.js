@@ -249,7 +249,10 @@ export const profileAPI = {
     return response.data;
   },
   updateMyProfile: async (profileId, data) => {
-    const response = await api.put(`/profile/${profileId}`, data);
+    const config = data instanceof FormData
+      ? { headers: { 'Content-Type': 'multipart/form-data' } }
+      : undefined;
+    const response = await api.put(`/profile/${profileId}`, data, config);
     return response.data;
   },
   changePassword: async (currentPassword, newPassword) => {
