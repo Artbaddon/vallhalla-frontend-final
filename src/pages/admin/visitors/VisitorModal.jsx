@@ -3,6 +3,26 @@ import { useQuery } from 'react-query';
 import { ownersAPI } from '../../../services/api';
 import './VisitorModal.css';
 
+const resolveOwnerId = (owner) =>
+  owner?.Owner_id ?? owner?.id ?? owner?.owner_id ?? owner?.user_id ?? null;
+
+const buildOwnerLabel = (owner) => {
+  const ownerId = resolveOwnerId(owner);
+  const fullName =
+    owner?.Profile_fullName ||
+    owner?.owner_fullname ||
+    owner?.Users_fullName ||
+    owner?.Users_name ||
+    owner?.name ||
+    owner?.username;
+  const docNumber =
+    owner?.Profile_document_number ||
+    owner?.document_number ||
+    owner?.Users_document_number;
+  const baseName = fullName || (ownerId ? `Propietario ${ownerId}` : 'Propietario');
+  return docNumber ? `${baseName} - ${docNumber}` : baseName;
+};
+
 const VisitorModal = ({ isOpen, onClose, onSubmit, visitor }) => {
   const [formData, setFormData] = useState({
     name: '',
@@ -41,6 +61,18 @@ const VisitorModal = ({ isOpen, onClose, onSubmit, visitor }) => {
     console.warn('Unexpected owners response structure:', ownersData);
     return [];
   }, [ownersData]);
+
+  const uniqueOwners = React.useMemo(() => {
+    const seen = new Set();
+    return owners.filter((owner) => {
+      const ownerId = resolveOwnerId(owner);
+      if (!ownerId || seen.has(ownerId)) {
+        return false;
+      }
+      seen.add(ownerId);
+      return true;
+    });
+  }, [owners]);
 
   console.log('Processed owners:', owners);
   // Debug: Log the first owner to see available properties
@@ -169,16 +201,24 @@ const VisitorModal = ({ isOpen, onClose, onSubmit, visitor }) => {
                           disabled={loadingOwners}
                         >
                           <option value="">Seleccione un anfitrión</option>
-                          {loadingOwners ? (
+                          {loadingOwners && (
                             <option value="" disabled>Cargando anfitriones...</option>
-                          ) : (
-                            Array.isArray(owners) && owners.map((owner, index) => (
-                              <option key={`owner-${owner.Owner_id}-${index}`} value={owner.Owner_id}>
-                                {owner.Profile_fullName || owner.Users_name || `Owner ${owner.Owner_id}`}
-                                {owner.Profile_document_number ? ` - ${owner.Profile_document_number}` : ''}
-                              </option>
-                            ))
                           )}
+                          {!loadingOwners && uniqueOwners.length === 0 && (
+                            <option value="" disabled>No hay anfitriones disponibles</option>
+                          )}
+                          {!loadingOwners &&
+                            uniqueOwners.map((owner) => {
+                              const ownerId = resolveOwnerId(owner);
+                              if (!ownerId) {
+                                return null;
+                              }
+                              return (
+                                <option key={`owner-${ownerId}`} value={String(ownerId)}>
+                                  {buildOwnerLabel(owner)}
+                                </option>
+                              );
+                            })}
                         </select>
                       )}
                     </div>

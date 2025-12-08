@@ -22,6 +22,8 @@ const STATUS_BADGES = {
   4: "badge bg-secondary",
 };
 
+const isRespondableStatus = (statusId) => statusId === 1 || statusId === 2;
+
 // Normalise the backend payload because different endpoints return slightly different status fields
 const getNormalizedStatus = (pqrs) => {
   if (!pqrs) {
@@ -236,42 +238,30 @@ const PQRS = () => {
       return;
     }
 
-    const currentStatus = getStatusDisplay(pqrs);
-
-    // Create options for the select dropdown
-    const selectOptions = Object.entries(STATUS_LABELS)
-      .map(
-        ([value, label]) =>
-          `<option value="${value}" ${
-            currentStatus.id === Number(value) ? "selected" : ""
-          }>${label}</option>`
-      )
-      .join("");
+    const currentStatus = getNormalizedStatus(pqrs);
+    if (!isRespondableStatus(currentStatus.id)) {
+      toast.error("Solo se puede responder cuando el PQRS está Abierto o En proceso");
+      return;
+    }
 
     Swal.fire({
       title: "Actualizar Estado del PQRS",
       html: `
         <div class="mb-3">
-          <label for="status-select" class="form-label">Nuevo Estado:</label>
-          <select id="status-select" class="form-select">
-            ${selectOptions}
-          </select>
-        </div>
-        <div class="mb-3">
           <label for="admin-response" class="form-label">Respuesta del Administrador:</label>
           <textarea id="admin-response" class="form-control" rows="3" placeholder="Ingrese una respuesta o comentario...">${pqrs.admin_response || ""}</textarea>
         </div>
+        <p class="text-muted small mb-0">Al enviar la respuesta, el PQRS se cerrará automáticamente.</p>
       `,
       showCancelButton: true,
       confirmButtonText: "Actualizar",
       cancelButtonText: "Cancelar",
       showLoaderOnConfirm: true,
       preConfirm: async () => {
-        const statusId = document.getElementById("status-select").value;
         const adminResponse = document.getElementById("admin-response").value;
 
-        if (!statusId) {
-          Swal.showValidationMessage("Por favor seleccione un estado");
+        if (!adminResponse.trim()) {
+          Swal.showValidationMessage("Por favor ingrese una respuesta para cerrar el PQRS");
           return false;
         }
 
@@ -279,8 +269,8 @@ const PQRS = () => {
           await updateStatusMutation.mutateAsync({
             id: pqrs.PQRS_id,
             data: {
-              status_id: parseInt(statusId),
-              admin_response: adminResponse || "",
+              status_id: 4,
+              admin_response: adminResponse.trim(),
             },
           });
         } catch (error) {
@@ -478,6 +468,8 @@ const PQRS = () => {
                 ) : (
                   filteredPQRS.map((pqrs) => {
                     const statusDisplay = getStatusDisplay(pqrs);
+                    const canAdminRespond =
+                      isAdminRole && isRespondableStatus(statusDisplay.id);
 
                     return (
                       <tr key={pqrs.PQRS_id}>
@@ -552,7 +544,7 @@ const PQRS = () => {
                             </button>
 
                             {/* Admin-only actions */}
-                            {isAdminRole && (
+                            {isAdminRole && canAdminRespond && (
                               <>
                                 <button
                                   className="btn btn-sm btn-outline-success"
@@ -562,13 +554,10 @@ const PQRS = () => {
                                   <i className="bi bi-reply me-1"></i>
                                   Responder
                                 </button>
-                                <button
-                                  className="btn btn-sm btn-outline-warning"
-                                  onClick={() => handleEdit(pqrs)}
-                                  title="Editar"
-                                >
-                                  <i className="bi bi-pencil"></i>
-                                </button>
+                              </>
+                            )}
+                            {isAdminRole && (
+                              <>
                                 <button
                                   className="btn btn-sm btn-outline-danger"
                                   onClick={() => handleDelete(pqrs)}

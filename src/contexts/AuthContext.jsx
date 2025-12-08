@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { ROLE_IDS, ROLE_NAMES } from '../constants/navigationConfig';
 
 const AuthContext = createContext();
+const TOKEN_VALIDATION_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
@@ -60,6 +61,15 @@ export const AuthProvider = ({ children }) => {
     return false;
   }, []);
 
+  const logout = useCallback(({ silent = false } = {}) => {
+    localStorage.removeItem('token');
+    delete api.defaults.headers.common['Authorization'];
+    setUser(null);
+    if (!silent) {
+      toast.success('Sesión cerrada exitosamente');
+    }
+  }, []);
+
   useEffect(() => {
     // Check for existing token on app load
     const checkAuth = async () => {
@@ -90,6 +100,35 @@ export const AuthProvider = ({ children }) => {
     
     checkAuth();
   }, [validateToken]);
+
+  useEffect(() => {
+    if (!user) {
+      return undefined;
+    }
+
+    let isMounted = true;
+
+    const intervalId = setInterval(async () => {
+      const token = localStorage.getItem('token');
+      if (!token) {
+        if (isMounted) {
+          logout({ silent: true });
+        }
+        return;
+      }
+
+      const stillValid = await validateToken(token);
+      if (!stillValid && isMounted) {
+        toast.error('Tu sesión ha expirado. Por favor inicia sesión nuevamente.');
+        logout({ silent: true });
+      }
+    }, TOKEN_VALIDATION_INTERVAL_MS);
+
+    return () => {
+      isMounted = false;
+      clearInterval(intervalId);
+    };
+  }, [logout, user, validateToken]);
 
   const login = useCallback(async (username, password) => {
     try {
@@ -124,13 +163,6 @@ export const AuthProvider = ({ children }) => {
       setLoading(false);
     }
   }, [validateToken]);
-
-  const logout = useCallback(() => {
-    localStorage.removeItem('token');
-    delete api.defaults.headers.common['Authorization'];
-    setUser(null);
-    toast.success('Sesión cerrada exitosamente');
-  }, []);
 
   const updateUser = useCallback((userData) => {
     setUser((prevUser) => {

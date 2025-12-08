@@ -1,4 +1,24 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
+
+const resolveOwnerIdentifier = (owner = {}) =>
+  owner.User_FK_ID ??
+  owner.user_id ??
+  owner.User_id ??
+  owner.Owner_id ??
+  owner.id ??
+  owner.owner_id ??
+  owner.Users_id;
+
+const buildOwnerDisplayName = (owner = {}) => {
+  const ownerId = owner.Owner_id ?? owner.id ?? owner.owner_id;
+  const firstName = owner.Owner_first_name ?? owner.first_name ?? owner.firstName ?? '';
+  const lastName = owner.Owner_last_name ?? owner.last_name ?? owner.lastName ?? '';
+  const fullName = owner.Profile_fullName ?? owner.fullName ?? `${firstName} ${lastName}`.trim();
+  const userName = owner.Users_name ?? owner.username ?? owner.name ?? '';
+  const email = owner.Users_email ?? owner.email ?? owner.Owner_email ?? '';
+  const baseDisplay = fullName || userName || email || (ownerId ? `Propietario ${ownerId}` : 'Propietario');
+  return email && fullName ? `${baseDisplay} (${email})` : baseDisplay;
+};
 
 const ParkingModal = ({ 
   show, 
@@ -105,13 +125,30 @@ const ParkingModal = ({
 
   const isViewMode = mode === 'view';
 
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  const uniqueOwners = useMemo(() => {
+    const seen = new Set();
+    return owners.filter((owner) => {
+      const identifier = resolveOwnerIdentifier(owner);
+      if (identifier == null) {
+        return false;
+      }
+      const key = String(identifier);
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+  }, [owners]);
+
   return (
     <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal-container" style={{ maxWidth: '600px' }}>
         <div className="modal-header">
           <h2>{mode === 'edit' ? 'Editar Parqueadero' : mode === 'view' ? 'Ver Parqueadero' : 'Nuevo Parqueadero'}</h2>
-          <button type="button" className="btn-close" onClick={onClose} disabled={isLoading}>
-            <i className="bi bi-x"></i>
+          <button type="button" className="btn-close text-primary" onClick={onClose} disabled={isLoading}>
+           
           </button>
         </div>
 
@@ -122,17 +159,22 @@ const ParkingModal = ({
               <label htmlFor="number" className="form-label">
                 Número de Parqueadero <span className="text-danger">*</span>
               </label>
-              <input
-                type="text"
-                className="form-control"
-                id="number"
-                name="number"
-                value={formData.number}
-                onChange={handleChange}
-                placeholder="Ej: A-101, B-205, S1-24"
-                required
-                disabled={isViewMode}
-              />
+              {isViewMode ? (
+                <div className="form-control-plaintext border rounded px-3 py-2 bg-light">
+                  {parking?.Parking_number || formData.number || 'Sin número asignado'}
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  className="form-control"
+                  id="number"
+                  name="number"
+                  value={formData.number}
+                  onChange={handleChange}
+                  placeholder="Ej: A-101, B-205, S1-24"
+                  required
+                />
+              )}
             </div>
 
             <div className="row">
@@ -142,21 +184,26 @@ const ParkingModal = ({
                   <label htmlFor="type_id" className="form-label">
                     Tipo <span className="text-danger">*</span>
                   </label>
-                  <select
-                    className="form-select"
-                    id="type_id"
-                    name="type_id"
-                    value={formData.type_id}
-                    onChange={handleChange}
-                    required
-                    disabled={isViewMode}
-                  >
-                    {PARKING_TYPES.map((type) => (
-                      <option key={type.id} value={type.id}>
-                        {type.name}
-                      </option>
-                    ))}
-                  </select>
+                  {isViewMode ? (
+                    <div className="form-control-plaintext border rounded px-3 py-2 bg-light">
+                      {parking?.Parking_type_name || PARKING_TYPES.find((type) => String(type.id) === String(formData.type_id))?.name || 'Sin tipo definido'}
+                    </div>
+                  ) : (
+                    <select
+                      className="form-select"
+                      id="type_id"
+                      name="type_id"
+                      value={formData.type_id}
+                      onChange={handleChange}
+                      required
+                    >
+                      {PARKING_TYPES.map((type, index) => (
+                        <option key={`parking-type-${type.id ?? index}`} value={type.id}>
+                          {type.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
 
@@ -166,21 +213,26 @@ const ParkingModal = ({
                   <label htmlFor="status_id" className="form-label">
                     Estado <span className="text-danger">*</span>
                   </label>
-                  <select
-                    className="form-select"
-                    id="status_id"
-                    name="status_id"
-                    value={formData.status_id}
-                    onChange={handleChange}
-                    required
-                    disabled={isViewMode}
-                  >
-                    {PARKING_STATUSES.map((status) => (
-                      <option key={status.id} value={status.id}>
-                        {status.name}
-                      </option>
-                    ))}
-                  </select>
+                  {isViewMode ? (
+                    <div className="form-control-plaintext border rounded px-3 py-2 bg-light">
+                      {parking?.Parking_status_name || PARKING_STATUSES.find((status) => String(status.id) === String(formData.status_id))?.name || 'Sin estado definido'}
+                    </div>
+                  ) : (
+                    <select
+                      className="form-select"
+                      id="status_id"
+                      name="status_id"
+                      value={formData.status_id}
+                      onChange={handleChange}
+                      required
+                    >
+                      {PARKING_STATUSES.map((status, index) => (
+                        <option key={`parking-status-${status.id ?? index}`} value={status.id}>
+                          {status.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
             </div>
@@ -190,25 +242,43 @@ const ParkingModal = ({
               <label htmlFor="vehicle_type_id" className="form-label">
                 Tipo de Vehículo (Opcional)
               </label>
-              <select
-                className="form-select"
-                id="vehicle_type_id"
-                name="vehicle_type_id"
-                value={formData.vehicle_type_id}
-                onChange={handleChange}
-                disabled={isViewMode}
-              >
-                <option value="">Sin especificar</option>
-                {vehicleTypes.map((vType) => {
-                  const id = vType.Vehicle_type_id ?? vType.id;
-                  const name = vType.Vehicle_type_name ?? vType.name ?? `Tipo ${id}`;
-                  return (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  );
-                })}
-              </select>
+              {isViewMode ? (
+                <div className="form-control-plaintext border rounded px-3 py-2 bg-light">
+                  {(() => {
+                    if (parking?.Vehicle_type_name) {
+                      return parking.Vehicle_type_name;
+                    }
+                    const match = vehicleTypes.find((vType) => {
+                      const id = vType.Vehicle_type_id ?? vType.id;
+                      return id != null && String(id) === String(formData.vehicle_type_id);
+                    });
+                    if (match) {
+                      return match.Vehicle_type_name ?? match.name ?? `Tipo ${match.Vehicle_type_id ?? match.id}`;
+                    }
+                    return 'Sin especificar';
+                  })()}
+                </div>
+              ) : (
+                <select
+                  className="form-select"
+                  id="vehicle_type_id"
+                  name="vehicle_type_id"
+                  value={formData.vehicle_type_id}
+                  onChange={handleChange}
+                >
+                  <option value="">Sin especificar</option>
+                  {vehicleTypes.map((vType, index) => {
+                    const id = vType.Vehicle_type_id ?? vType.id;
+                    const optionValue = id != null ? String(id) : `unknown-${index}`;
+                    const name = vType.Vehicle_type_name ?? vType.name ?? `Tipo ${id}`;
+                    return (
+                      <option key={`vehicle-type-${optionValue}`} value={optionValue}>
+                        {name}
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
             </div>
 
             {/* Owner Assignment Field */}
@@ -216,36 +286,47 @@ const ParkingModal = ({
               <label htmlFor="user_id" className="form-label">
                 Propietario Asignado (Opcional)
               </label>
-              <select
-                className="form-select"
-                id="user_id"
-                name="user_id"
-                value={formData.user_id}
-                onChange={handleChange}
-                disabled={isViewMode}
-              >
-                <option value="">Sin asignar</option>
-                {owners.map((owner) => {
-                  // Support multiple property name patterns from backend
-                  const userId = owner.User_FK_ID ?? owner.user_id ?? owner.User_id;
-                  const ownerId = owner.Owner_id ?? owner.id ?? owner.owner_id;
-                  const firstName = owner.Owner_first_name ?? owner.first_name ?? owner.firstName ?? '';
-                  const lastName = owner.Owner_last_name ?? owner.last_name ?? owner.lastName ?? '';
-                  const fullName = owner.Profile_fullName ?? owner.fullName ?? `${firstName} ${lastName}`.trim();
-                  const userName = owner.Users_name ?? owner.username ?? owner.name ?? '';
-                  const email = owner.Users_email ?? owner.email ?? owner.Owner_email ?? '';
-                  const displayName = fullName || userName || email || `Propietario ${ownerId}`;
-                  
-                  return (
-                    <option key={userId ?? ownerId} value={userId}>
-                      {displayName} {email && fullName ? `(${email})` : ''}
-                    </option>
-                  );
-                })}
-              </select>
-              <small className="form-text text-muted">
-                Seleccione un propietario para asignar este parqueadero
-              </small>
+              {isViewMode ? (
+                <div className="form-control-plaintext border rounded px-3 py-2 bg-light">
+                  {(() => {
+                    if (parking?.Users_name) {
+                      return parking.Users_name;
+                    }
+                    const matchedOwner = uniqueOwners.find((owner) => {
+                      const optionValue = resolveOwnerIdentifier(owner);
+                      return optionValue != null && String(optionValue) === String(formData.user_id);
+                    });
+                    return matchedOwner ? buildOwnerDisplayName(matchedOwner) : 'Sin asignar';
+                  })()}
+                </div>
+              ) : (
+                <>
+                  <select
+                    className="form-select"
+                    id="user_id"
+                    name="user_id"
+                    value={formData.user_id}
+                    onChange={handleChange}
+                  >
+                    <option value="">Sin asignar</option>
+                    {uniqueOwners.map((owner, index) => {
+                      const optionValue = resolveOwnerIdentifier(owner);
+                      if (optionValue == null) {
+                        return null;
+                      }
+                      
+                      return (
+                        <option key={`owner-${optionValue}-${index}`} value={optionValue}>
+                          {buildOwnerDisplayName(owner)}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <small className="form-text text-muted">
+                    Seleccione un propietario para asignar este parqueadero
+                  </small>
+                </>
+              )}
             </div>
           </div>
 
