@@ -643,7 +643,19 @@ export const paymentsAPI = {
     return response.data;
   },
   create: async (data) => {
+    const response = await api.post("/payment/create", data);
+    return response.data;
+  },
+  parking: async (data) => {
     const response = await api.post("/payment", data);
+    return response.data;
+  },
+  pay: async (data) => {
+    const response = await api.post("/payment/pay", data);
+    return response.data;
+  },
+  check: async (reference) => {
+    const response = await api.post(`/payment/check/${reference}`);
     return response.data;
   },
   makePayment: async (ownerId, paymentId, data) => {

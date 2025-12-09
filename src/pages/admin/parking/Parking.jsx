@@ -248,7 +248,7 @@ const Parking = () => {
   // Reserve/Pay mutation (for owners) - Two-step process:
   // Step 1: Create payment record
   const createPaymentMutation = useMutation(
-    (paymentData) => paymentsAPI.create(paymentData),
+    (paymentData) => paymentsAPI.parking(paymentData),
     {
       onError: (error) => {
         console.error("❌ Error creating payment:", error);
@@ -333,58 +333,431 @@ const Parking = () => {
       return;
     }
 
-    const result = await Swal.fire({
+    // Paso 1: Solicitar datos del usuario
+    const { value: formData } = await Swal.fire({
       title: "Reservar Parqueadero",
       html: `
-      <div class="text-start">
+      <div class="text-start mb-3">
         <p><strong>Número:</strong> #${parking.Parking_number}</p>
         <p><strong>Tipo:</strong> ${parking.Parking_type_name}</p>
         <p><strong>Precio:</strong> $${(50000).toLocaleString()} COP/mes</p>
-        <hr>
-        <p class="text-muted">Al confirmar, se procesará el pago y el parqueadero será asignado a tu nombre.</p>
+      </div>
+      <div class="mb-3">
+        <label for="customer-phone" class="form-label small">Teléfono Nequi *</label>
+        <input 
+          type="tel" 
+          id="customer-phone" 
+          class="form-control" 
+          placeholder="3001234567" 
+          required
+        >
+        <small class="text-muted">Número registrado en Nequi</small>
+      </div>
+      <div class="mb-3">
+        <label for="customer-email" class="form-label small">Email para recibo *</label>
+        <input 
+          type="email" 
+          id="customer-email" 
+          class="form-control" 
+          placeholder="correo@ejemplo.com" 
+          value="${user?.email || ""}"
+          required
+        >
+      </div>
+      <div class="mb-3">
+        <label for="months" class="form-label small">Meses a reservar *</label>
+        <select id="months" class="form-select">
+          <option value="1" selected>1 mes</option>
+          <option value="3">3 meses</option>
+          <option value="6">6 meses</option>
+          <option value="12">12 meses</option>
+        </select>
       </div>
     `,
       icon: "question",
       showCancelButton: true,
-      confirmButtonText: "Pagar y Reservar",
+      confirmButtonText: "Continuar al pago",
       cancelButtonText: "Cancelar",
+      confirmButtonColor: "#28a745",
+      preConfirm: () => {
+        const phone = document.getElementById("customer-phone").value;
+        const email = document.getElementById("customer-email").value;
+        const months = document.getElementById("months").value;
+
+        if (!phone || phone.replace(/\D/g, "").length < 10) {
+          Swal.showValidationMessage("Teléfono inválido (mínimo 10 dígitos)");
+          return false;
+        }
+
+        if (!email || !email.includes("@")) {
+          Swal.showValidationMessage("Email inválido");
+          return false;
+        }
+
+        return {
+          phone: phone.replace(/\D/g, ""), // Solo números
+          email,
+          months: parseInt(months),
+        };
+      },
+    });
+
+    if (!formData) return; // Usuario canceló
+
+    const { phone, email, months } = formData;
+    const totalAmount = 50000 * months;
+
+    // Paso 2: Confirmar el pago
+    const confirmResult = await Swal.fire({
+      title: "Confirmar Reserva",
+      html: `
+      <div class="text-start">
+        <p><strong>Número:</strong> #${parking.Parking_number}</p>
+        <p><strong>Tipo:</strong> ${parking.Parking_type_name}</p>
+        <p><strong>Duración:</strong> ${months} mes${months > 1 ? "es" : ""}</p>
+        <p><strong>Total a pagar:</strong> $${totalAmount.toLocaleString()} COP</p>
+        <p><strong>Teléfono:</strong> ${phone}</p>
+        <p><strong>Email:</strong> ${email}</p>
+        <hr>
+        <p class="text-muted">Al confirmar, serás redirigido a Nequi para autorizar el pago.</p>
+      </div>
+    `,
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: "Pagar con Nequi",
+      cancelButtonText: "Volver",
       confirmButtonColor: "#28a745",
     });
 
-    if (result.isConfirmed) {
-      try {
-        // Step 1: Create payment record
-        const paymentData = {
-          amount: 50000,
-          owner_id: user?.Owner_id,
-          payment_method: "NEQUI",
-          item_type: "parking",
-          item_id: parking.Parking_id,
-          customer_email: user?.email || "cliente@ejemplo.com",
-          customer_data: {
-            phone: "3991111111",
-          },
-        };
+    if (!confirmResult.isConfirmed) return;
 
-        console.log("💰 Creating payment:", paymentData);
-        await createPaymentMutation.mutateAsync(paymentData);
+    try {
+      // Paso 3: Crear registro de pago
+      const paymentData = {
+        amount: totalAmount,
+        owner_id: user?.Owner_id,
+        payment_method: "NEQUI",
+        item_type: "parking",
+        item_id: parking.Parking_id,
+        customer_email: email,
+        customer_data: {
+          phone: phone,
+          months: months,
+        },
+        description: `Reserva parqueadero #${
+          parking.Parking_number
+        } por ${months} mes${months > 1 ? "es" : ""}`,
+      };
 
-        // Step 2: Assign parking to owner - ESTRUCTURA CORREGIDA
+      console.log("💰 Creating payment:", paymentData);
+      const paymentResponse = await createPaymentMutation.mutateAsync(
+        paymentData
+      );
+
+      // Verificar si el pago se creó correctamente
+      if (!paymentResponse?.success) {
+        throw new Error(paymentResponse?.message || "Error al crear el pago");
+      }
+
+      // Obtener referencia del pago para polling
+      const reference =
+        paymentResponse.data?.reference ||
+        paymentResponse.reference ||
+        `PAY_${Date.now()}_${parking.Parking_id}`;
+
+      console.log("🔍 Referencia obtenida:", reference);
+
+      // Paso 4: Mostrar modal de procesamiento
+      Swal.fire({
+        title: "Procesando pago...",
+        html: `
+        <div class="text-center">
+          <div class="spinner-border text-primary mb-3" role="status">
+            <span class="visually-hidden">Loading...</span>
+          </div>
+          <p>Enviando solicitud de pago a Nequi...</p>
+          <p class="text-muted small">Por favor espera</p>
+        </div>
+      `,
+        showConfirmButton: false,
+        allowOutsideClick: false,
+      });
+
+      // Simular tiempo de envío a Wompi
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+
+      // Paso 5: Hacer polling para verificar estado del pago
+      const pollResult = await pollPaymentStatus(reference);
+
+      // Cerrar modal de procesamiento
+      Swal.close();
+
+      if (pollResult.success) {
+        // PAGO EXITOSO - Asignar parqueadero
+        const currentDate = new Date();
+        const endDate = new Date();
+        endDate.setMonth(endDate.getMonth() + months);
+
         const assignData = {
-          parking_id: parking.Parking_id, // ← CORREGIDO: parking_id (no parkingId)
-          user_id: user?.userId, // ← CORREGIDO: user_id (no userId)
-          vehicle_id: parking.Vehicle_type_ID_FK || 1, // ← CORREGIDO: vehicle_id (no vehicleTypeId)
-          start_date: "2025-11-23 4:00:00",
-          end_date: "2025-11-24 12:30:00",
+          parking_id: parking.Parking_id,
+          user_id: user?.userId,
+          vehicle_id: parking.Vehicle_type_ID_FK || 1,
+          start_date: currentDate.toISOString().slice(0, 19).replace("T", " "),
+          end_date: endDate.toISOString().slice(0, 19).replace("T", " "),
+          amount: totalAmount,
+          payment_reference: reference,
+          status: "active",
         };
 
         console.log("🅿️ Assigning parking:", assignData);
-        await assignParkingMutation.mutateAsync(assignData);
+        const assignResponse = await assignParkingMutation.mutateAsync(
+          assignData
+        );
+
+        // Verificar si la asignación fue exitosa
+        if (!assignResponse?.success) {
+          throw new Error(
+            assignResponse?.error || "Error al asignar el parqueadero"
+          );
+        }
+
+        // Mostrar éxito
+        Swal.fire({
+          icon: "success",
+          title: "¡Reserva Exitosa!",
+          html: `
+          <div class="text-start">
+            <p>✅ Parqueadero reservado exitosamente</p>
+            <div class="alert alert-success mt-3">
+              <p class="mb-1"><strong>Parqueadero:</strong> #${
+                parking.Parking_number
+              }</p>
+              <p class="mb-1"><strong>Duración:</strong> ${months} mes${
+            months > 1 ? "es" : ""
+          }</p>
+              <p class="mb-1"><strong>Válido hasta:</strong> ${endDate.toLocaleDateString(
+                "es-ES"
+              )}</p>
+              <p class="mb-0"><strong>Referencia:</strong> ${reference}</p>
+            </div>
+          </div>
+        `,
+          confirmButtonText: "Aceptar",
+          confirmButtonColor: "#28a745",
+        });
+
+        toast.success("¡Parqueadero reservado exitosamente!");
+
+        // Recargar datos
+        queryClient.invalidateQueries("parkings");
+        queryClient.invalidateQueries("owner-parkings");
+      } else {
+        // PAGO FALLIDO
+        let message = "No se pudo procesar el pago.";
+
+        if (pollResult.reason === "rejected") {
+          message = "El pago fue rechazado.";
+        } else if (pollResult.reason === "timeout") {
+          message = "Tiempo de espera agotado. El pago podría estar pendiente.";
+        }
+
+        Swal.fire({
+          icon: "error",
+          title: "Pago no procesado",
+          html: `
+          <div class="text-start">
+            <p>❌ ${message}</p>
+            <div class="alert alert-warning mt-3">
+              <p class="mb-1">El parqueadero <strong>NO</strong> ha sido reservado.</p>
+              <p class="mb-0">Por favor intenta nuevamente o contacta a soporte.</p>
+            </div>
+          </div>
+        `,
+          confirmButtonText: "Entendido",
+          confirmButtonColor: "#dc3545",
+        });
+
+        toast.error("Error al procesar el pago");
+      }
+    } catch (error) {
+      console.error("❌ Error in reservation process:", error);
+
+      Swal.fire({
+        icon: "error",
+        title: "Error en la reserva",
+        html: `
+        <div style="text-align: left;">
+          <p>❌ ${error.message || "Error al procesar la reserva"}</p>
+          ${
+            error.response?.data?.error
+              ? `<div class="alert alert-danger mt-2 small">
+              <strong>Detalles:</strong> ${error.response.data.error}
+            </div>`
+              : ""
+          }
+        </div>
+      `,
+        confirmButtonText: "Entendido",
+        confirmButtonColor: "#dc3545",
+      });
+
+      toast.error("Error al procesar la reserva");
+    }
+  };
+
+  const pollPaymentStatus = async (reference) => {
+    let attempts = 0;
+    const maxAttempts = 15;
+    const interval = 3000;
+
+    console.log(`🔄 Polling para referencia: ${reference}`);
+
+    while (attempts < maxAttempts) {
+      attempts++;
+      console.log(`🔍 Intento ${attempts}/${maxAttempts}`);
+
+      try {
+        // Usar tu paymentsAPI.check
+        const response = await paymentsAPI.check(reference);
+        console.log(`📊 Respuesta COMPLETA de check:`, response);
+
+        // Parsear respuesta
+        let statusId;
+        let statusText;
+
+        if (response.success && response.data) {
+          console.log(`🔍 Estructura de data:`, response.data);
+
+          // Según tu log: {status: 2, status_text: 'APPROVED'}
+          statusId = response.data.status; // 2 (número)
+          statusText = response.data.status_text; // 'APPROVED' (string)
+
+          // También buscar en otros campos por si acaso
+          if (!statusId) {
+            statusId =
+              response.data.Payment_Status_ID_FK || response.data.status_id;
+          }
+
+          if (!statusText) {
+            statusText =
+              response.data.status_text ||
+              response.data.status_text ||
+              response.data.estado;
+          }
+        }
+
+        console.log(`📊 Status ID:`, statusId, `(type: ${typeof statusId})`);
+        console.log(
+          `📊 Status Text:`,
+          statusText,
+          `(type: ${typeof statusText})`
+        );
+
+        // Verificar por ID (2 = Completado/APPROVED)
+        if (statusId === 2) {
+          console.log("✅ Pago APROBADO (status: 2)");
+          return {
+            success: true,
+            status: statusText || "approved",
+            statusId: statusId,
+            data: response.data,
+          };
+        }
+
+        // Verificar por texto "APPROVED", "approved", "completed", "paid"
+        if (statusText && typeof statusText === "string") {
+          const statusTextLower = statusText.toLowerCase();
+
+          if (
+            statusTextLower === "approved" ||
+            statusTextLower === "completed" ||
+            statusTextLower === "paid" ||
+            statusTextLower === "aprobado" ||
+            statusTextLower === "completado"
+          ) {
+            console.log(`✅ Pago APROBADO (status_text: ${statusText})`);
+            return {
+              success: true,
+              status: statusText,
+              statusId: statusId,
+              data: response.data,
+            };
+          }
+
+          // Estados rechazados por texto
+          if (
+            statusTextLower === "rejected" ||
+            statusTextLower === "failed" ||
+            statusTextLower === "declined" ||
+            statusTextLower === "rechazado" ||
+            statusTextLower === "fallido"
+          ) {
+            console.log(`❌ Pago RECHAZADO (status_text: ${statusText})`);
+            return {
+              success: false,
+              reason: "rejected",
+              status: statusText,
+              statusId: statusId,
+              data: response.data,
+            };
+          }
+
+          // Estados pendientes por texto
+          if (
+            statusTextLower === "pending" ||
+            statusTextLower === "pendiente"
+          ) {
+            console.log(
+              `⏳ Pago PENDIENTE (status_text: ${statusText}), continuando...`
+            );
+            await new Promise((resolve) => setTimeout(resolve, interval));
+            continue;
+          }
+        }
+
+        // Verificar por ID de rechazo (3, 4, 5)
+        if (statusId === 3 || statusId === 4 || statusId === 5) {
+          console.log(`❌ Pago RECHAZADO (status ID: ${statusId})`);
+          return {
+            success: false,
+            reason: "rejected",
+            status: statusId,
+            statusId: statusId,
+            data: response.data,
+          };
+        }
+
+        // ID 1 = Pendiente
+        if (statusId === 1) {
+          console.log("⏳ Pago PENDIENTE (status ID: 1), continuando...");
+          await new Promise((resolve) => setTimeout(resolve, interval));
+          continue;
+        }
+
+        // Si statusId es undefined pero el pago existe, asumir pendiente
+        if (statusId === undefined && response.success) {
+          console.log(
+            "❓ Estado undefined pero éxito en respuesta, continuando..."
+          );
+          await new Promise((resolve) => setTimeout(resolve, interval));
+          continue;
+        }
+
+        // Si no reconocemos el estado
+        console.log("❓ Estado no reconocido, continuando polling...");
+        await new Promise((resolve) => setTimeout(resolve, interval));
       } catch (error) {
-        console.error("❌ Error in reservation process:", error);
-        toast.error("Error al procesar la reserva");
+        console.error(`⚠️ Error en polling attempt ${attempts}:`, error);
+        await new Promise((resolve) => setTimeout(resolve, interval));
       }
     }
+
+    console.log("⏰ Timeout después de", maxAttempts, "intentos");
+    return {
+      success: false,
+      reason: "timeout",
+      attempts: maxAttempts,
+    };
   };
 
   const handleModalSubmit = async (data) => {

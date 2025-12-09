@@ -30,11 +30,8 @@ const PaymentModal = ({
     if (show && payment) {
       setValue("owner_id", payment.owner_id || "");
       setValue("amount", payment.amount || "");
-      setValue("payment_type", payment.payment_type || "MAINTENANCE");
-      setValue("description", payment.description || "");
     } else if (show) {
       reset();
-      setValue("payment_type", "MAINTENANCE");
       if (!allowBulk && owners?.length === 1) {
         const owner = owners[0];
         const ownerId = owner?.Owner_id ?? owner?.id;
@@ -60,25 +57,11 @@ const PaymentModal = ({
     onSubmit(submitData);
   };
 
-  const paymentTypes = [
-    { value: "MAINTENANCE", label: "Mantenimiento" },
-    { value: "ADMINISTRATION", label: "Administración" },
-    { value: "PARKING", label: "Parqueadero" },
-    { value: "FINE", label: "Multa" },
-    { value: "EXTRAORDINARY", label: "Extraordinario" },
-    { value: "UTILITIES", label: "Servicios Públicos" },
-  ];
-
   const ownerOptions = [
-    ...(allowBulk
-      ? [{ value: "all", label: "TODOS LOS PROPIETARIOS" }]
-      : []),
+    ...(allowBulk ? [{ value: "all", label: "TODOS LOS PROPIETARIOS" }] : []),
     ...(owners || []).map((owner) => ({
-      value: owner.Owner_id || owner.id,
-      label:
-        `${owner.Owner_first_name || owner.firstName || ""} ${
-          owner.Owner_last_name || owner.lastName || ""
-        }`.trim() || `Propietario #${owner.Owner_id || owner.id}`,
+      value: owner.Owner_id,
+      label: owner.Profile_fullName || `Propietario #${owner.Owner_id}`,
     })),
   ];
 
@@ -147,49 +130,6 @@ const PaymentModal = ({
             />
             {errors.amount && (
               <div className="invalid-feedback">{errors.amount.message}</div>
-            )}
-          </div>
-
-          <div className="mb-3">
-            <label htmlFor="payment_type" className="form-label">
-              Tipo de Pago
-            </label>
-            <select
-              id="payment_type"
-              className="form-select"
-              {...register("payment_type")}
-            >
-              {paymentTypes.map((type) => (
-                <option key={type.value} value={type.value}>
-                  {type.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="mb-3">
-            <label htmlFor="description" className="form-label">
-              Descripción <span className="text-danger">*</span>
-            </label>
-            <textarea
-              id="description"
-              className={`form-control ${
-                errors.description ? "is-invalid" : ""
-              }`}
-              rows="3"
-              placeholder="Descripción del pago..."
-              {...register("description", {
-                required: "La descripción es requerida",
-                minLength: {
-                  value: 10,
-                  message: "La descripción debe tener al menos 10 caracteres",
-                },
-              })}
-            />
-            {errors.description && (
-              <div className="invalid-feedback">
-                {errors.description.message}
-              </div>
             )}
           </div>
 

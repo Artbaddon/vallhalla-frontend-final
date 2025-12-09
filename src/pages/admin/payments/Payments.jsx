@@ -186,9 +186,10 @@ const Payments = () => {
   const getStatusFromId = (statusId) => {
     const statusMap = {
       1: "pending",
-      2: "procesing",
-      3: "completed",
-      4: "failed",
+      2: "completed",
+      3: "rechazado",
+      4: "anulado",
+      5: "error",
     };
     return statusMap[statusId] || "pending";
   };
@@ -240,8 +241,9 @@ const Payments = () => {
     const statusNames = {
       pending: "Pendiente",
       completed: "Completado",
-      failed: "Fallido",
-      cancelled: "Cancelado",
+      rechazado: "Rechazado",
+      anulado: "Anulado",
+      error: "Error",
     };
 
     Swal.fire({
@@ -291,52 +293,396 @@ const Payments = () => {
     setShowGatewayModal(true);
   };
 
-  const handlePaymentSuccess = async (payment) => {
+  const handlePaymentSuccess = async (paymentData) => {
     try {
-      console.log("✅ Payment successful, updating status...");
+      console.log("✅ Datos recibidos del modal:", paymentData);
 
-      // Actualizar el estado del pago a "completado" (status_id = 2)
-      const paymentId = payment.payment_id || payment.Payment_id;
-      await paymentsAPI.update(paymentId, {
-        Payment_Status_ID_FK: 2, // Completado
-        status_id: 2,
-      });
+      // Validar que tenemos los datos necesarios
+      if (!paymentData.customer_phone || !paymentData.customer_email) {
+        throw new Error("Faltan datos de contacto");
+      }
 
-      // Cerrar modal
-      setShowGatewayModal(false);
-      setSelectedPaymentToPay(null);
+      // 1. Preparar datos para el endpoint /payment/pay
+      const payData = {
+        payment_id: paymentData.payment_id || paymentData.Payment_id,
+        customer_email: paymentData.customer_email,
+        customer_phone: paymentData.customer_phone.replace(/\D/g, ""), // Solo números
+      };
 
-      // Recargar datos
-      queryClient.invalidateQueries("payments");
+      console.log("📤 Enviando a /payment/pay:", payData);
 
-      // Mostrar mensaje de éxito
-      toast.success("¡Pago realizado exitosamente!");
+      // 2. Llamar al endpoint de pago
+      const paymentResponse = await paymentsAPI.pay(payData);
+      console.log("📥 Respuesta COMPLETA del pago:", paymentResponse);
 
-      // Mostrar confirmación con Swal
+      // 3. Obtener la referencia para el check
+      // Según tu estructura: data: {reference: 'PAY_1765231471082_Y0NN962P9', ...}
+      let referenceForCheck =
+        paymentResponse.data?.reference ||
+        paymentData.Payment_reference_number ||
+        paymentData.referenceNumber;
+
+      console.log("🔍 Referencia para check:", referenceForCheck);
+      console.log("🔍 Datos completos de response.data:", paymentResponse.data);
+
+      if (!referenceForCheck) {
+        throw new Error("No se pudo obtener la referencia del pago");
+      }
+
+      // 4. Mostrar mensaje de éxito inicial
       Swal.fire({
         icon: "success",
-        title: "¡Pago Exitoso!",
+        title: "¡Solicitud enviada!",
         html: `
-          <div style="text-align: left;">
-            <p>Tu pago ha sido procesado correctamente</p>
-            <p><strong>Referencia:</strong> ${
-              payment.Payment_reference_number || payment.referenceNumber
-            }</p>
-            <p><strong>Monto:</strong> $${(
-              payment.Payment_total_payment ||
-              payment.amount ||
-              0
-            ).toLocaleString()}</p>
-            <p class="text-muted"><small>Recibirás un comprobante por correo electrónico</small></p>
+        <div style="text-align: left;">
+          <p>✅ ${
+            paymentResponse.message ||
+            "La solicitud de pago ha sido enviada a Wompi."
+          }</p>
+          <div class="alert alert-success mt-3">
+            <p class="mb-1"><strong>Referencia:</strong> ${referenceForCheck}</p>
+            <p class="mb-1"><strong>Monto:</strong> ${formatCurrency(
+              paymentResponse.data?.amount || paymentData.amount
+            )}</p>
+            <p class="mb-0"><strong>Método:</strong> Nequi</p>
           </div>
-        `,
+          <p class="text-muted small mt-2">
+            <i class="bi bi-info-circle me-1"></i>
+            Verifica la app de Nequi para autorizar el pago.
+          </p>
+        </div>
+      `,
+        confirmButtonText: "Continuar",
+        confirmButtonColor: "#28a745",
+        showCancelButton: true,
+        cancelButtonText: "Cerrar",
+      }).then((result) => {
+        if (result.isConfirmed) {
+          // Iniciar polling automático
+          startPollingCheck(referenceForCheck, paymentData, paymentResponse);
+        } else {
+          // Solo cerrar modal
+          setShowGatewayModal(false);
+          setSelectedPaymentToPay(null);
+          queryClient.invalidateQueries("payments");
+        }
+      });
+    } catch (error) {
+      console.error("❌ Error en handlePaymentSuccess:", error);
+
+      Swal.fire({
+        icon: "error",
+        title: "Error en el pago",
+        html: `
+        <div style="text-align: left;">
+          <p>❌ ${
+            error.response?.data?.message ||
+            error.message ||
+            "Error al procesar la solicitud de pago"
+          }</p>
+        </div>
+      `,
+        confirmButtonText: "Reintentar",
+        confirmButtonColor: "#dc3545",
+      }).then((result) => {
+        if (result.isConfirmed) {
+          setShowGatewayModal(true);
+        } else {
+          setShowGatewayModal(false);
+          setSelectedPaymentToPay(null);
+        }
+      });
+    }
+  };
+
+  // Función para iniciar polling después de confirmación
+  // Función para iniciar polling después de confirmación - VERSIÓN CORREGIDA
+  const startPollingCheck = async (reference, paymentData, paymentResponse) => {
+    console.log("🔄 Iniciando polling para referencia:", reference);
+
+    // Mostrar modal de "verificando"
+    Swal.fire({
+      title: "Verificando estado...",
+      html: `
+      <div class="text-center">
+        <div class="spinner-border text-primary mb-3" role="status">
+          <span class="visually-hidden">Loading...</span>
+        </div>
+        <p>Verificando el estado del pago...</p>
+        <p class="text-muted small">Referencia: ${reference}</p>
+        <div class="progress mt-3" style="height: 6px;">
+          <div class="progress-bar progress-bar-striped progress-bar-animated" 
+               style="width: 10%" id="polling-progress"></div>
+        </div>
+        <p id="polling-status" class="small text-muted mt-2">Iniciando verificación...</p>
+      </div>
+    `,
+      showConfirmButton: false,
+      allowOutsideClick: false,
+      allowEscapeKey: false,
+      didOpen: () => {
+        // Actualizar progreso visual
+        let progress = 10;
+        const progressInterval = setInterval(() => {
+          progress = Math.min(progress + 2, 90);
+          const progressBar = document.getElementById("polling-progress");
+          if (progressBar) {
+            progressBar.style.width = `${progress}%`;
+          }
+        }, 1000);
+
+        Swal.getPopup().dataset.intervalId = progressInterval;
+      },
+      willClose: () => {
+        const intervalId = Swal.getPopup().dataset.intervalId;
+        if (intervalId) clearInterval(intervalId);
+      },
+    });
+
+    // Hacer polling
+    const pollResult = await pollPaymentStatus(reference);
+
+    // Cerrar modal de progreso
+    Swal.close();
+
+    // Manejar resultado
+    if (pollResult.success) {
+      // ÉXITO - Cerrar modal de pago
+      setShowGatewayModal(false);
+      setSelectedPaymentToPay(null);
+      queryClient.invalidateQueries("payments");
+
+      Swal.fire({
+        icon: "success",
+        title: "¡Pago Verificado!",
+        html: `
+        <div style="text-align: left;">
+          <p>✅ <strong>Pago verificado como exitoso</strong></p>
+          <div class="alert alert-success mt-3">
+            <p class="mb-1"><strong>Referencia:</strong> ${reference}</p>
+            <p class="mb-1"><strong>Estado:</strong> ${pollResult.status}</p>
+            <p class="mb-0"><strong>Monto:</strong> ${formatCurrency(
+              paymentResponse.data?.amount || paymentData.amount
+            )}</p>
+          </div>
+          <p class="text-muted small mt-2">
+            El estado se actualizará automáticamente en el sistema.
+          </p>
+        </div>
+      `,
         confirmButtonText: "Aceptar",
         confirmButtonColor: "#28a745",
       });
-    } catch (err) {
-      console.error("Error updating payment status:", err);
-      toast.error("Error al actualizar el estado del pago");
+
+      toast.success("¡Pago verificado exitosamente!");
+    } else {
+      // FALLO
+      let message = "No se pudo verificar el estado final del pago.";
+      let details = "";
+      let icon = "warning";
+      let title = "Verificación incompleta";
+      let alertClass = "alert-info";
+
+      if (pollResult.reason === "rejected") {
+        message = "El pago fue rechazado.";
+        details = pollResult.status ? `Estado: ${pollResult.status}` : "";
+        icon = "error";
+        title = "Pago Rechazado";
+        alertClass = "alert-danger";
+      } else if (pollResult.reason === "timeout") {
+        message = "Tiempo de espera agotado.";
+        details = "El pago podría estar pendiente. Revisa la app de Nequi.";
+      } else if (pollResult.reason === "error") {
+        message = "Error al verificar el estado.";
+        details = pollResult.error || "";
+      }
+
+      // Configurar Swal basado en el tipo de error
+      const swalConfig = {
+        icon,
+        title,
+        html: `
+        <div style="text-align: left;">
+          <p>${icon === "error" ? "❌" : "⚠️"} ${message}</p>
+          ${details ? `<p class="small text-muted">${details}</p>` : ""}
+          <div class="alert ${alertClass} mt-3">
+            <p class="mb-1"><strong>Referencia:</strong> ${reference}</p>
+            <p class="mb-0">${
+              icon === "error"
+                ? "El pago no pudo ser procesado."
+                : "El webhook actualizará el estado cuando se complete la transacción."
+            }</p>
+          </div>
+        </div>
+      `,
+        confirmButtonText: "Entendido",
+        confirmButtonColor: icon === "error" ? "#dc3545" : "#ffc107",
+      };
+
+      // Solo mostrar opciones adicionales si NO es rechazado
+      if (pollResult.reason !== "rejected") {
+        swalConfig.showCancelButton = true;
+        swalConfig.cancelButtonText = "Cerrar";
+        swalConfig.showDenyButton = true;
+        swalConfig.denyButtonText = "Verificar de nuevo";
+        swalConfig.denyButtonColor = "#6c757d";
+      }
+
+      Swal.fire(swalConfig).then((result) => {
+        if (result.isDenied) {
+          // Reintentar verificación
+          startPollingCheck(reference, paymentData, paymentResponse);
+        } else if (result.isConfirmed && pollResult.reason !== "rejected") {
+          // Solo mantener modal abierto si NO es rechazado
+          setShowGatewayModal(true);
+        } else {
+          // Cerrar todo (rejected o usuario hace clic en Cerrar/Entendido)
+          setShowGatewayModal(false);
+          setSelectedPaymentToPay(null);
+          queryClient.invalidateQueries("payments");
+        }
+      });
     }
+  };
+
+  // Función para hacer polling usando la REFERENCIA
+  const pollPaymentStatus = async (reference) => {
+    let attempts = 0;
+    const maxAttempts = 15;
+    const interval = 4000; // 4 segundos
+
+    console.log(`🔄 Iniciando polling para referencia: ${reference}`);
+
+    while (attempts < maxAttempts) {
+      attempts++;
+      console.log(
+        `🔍 Intento ${attempts}/${maxAttempts} - Referencia: ${reference}`
+      );
+
+      try {
+        // Actualizar UI si está visible
+        const pollingStatus = document.getElementById("polling-status");
+        if (pollingStatus) {
+          pollingStatus.textContent = `Verificando... Intento ${attempts} de ${maxAttempts}`;
+        }
+
+        // Llamar al endpoint de check CON LA REFERENCIA
+        const response = await paymentsAPI.check(reference);
+        console.log(`📊 Respuesta de check (${reference}):`, response);
+
+        // Parsear la respuesta
+        let status;
+        let statusData;
+
+        // Si es objeto con estructura {success: true, data: {...}}
+        if (response.success && response.data) {
+          statusData = response.data;
+          status =
+            response.data.status ||
+            response.data.payment_status ||
+            response.data.Payment_Status_ID_FK;
+        }
+        // Si es el objeto directo del pago
+        else if (response.Payment_Status_ID_FK || response.status) {
+          statusData = response;
+          status = response.Payment_Status_ID_FK || response.status;
+        }
+        // Si es string o número
+        else if (typeof response === "string" || typeof response === "number") {
+          status = response;
+          statusData = { status: response };
+        }
+
+        console.log(`📊 Estado parseado:`, status);
+
+        // Estados aprobados
+        if (
+          status === "approved" ||
+          status === "APPROVED" ||
+          status === "completed" ||
+          status === "COMPLETED" ||
+          status === "PAID" ||
+          status === "paid" ||
+          status === 2 ||
+          status === "2"
+        ) {
+          console.log("✅ Pago APROBADO");
+          return {
+            success: true,
+            status,
+            data: statusData,
+          };
+        }
+
+        // Estados rechazados
+        if (
+          status === "rejected" ||
+          status === "REJECTED" ||
+          status === "failed" ||
+          status === "FAILED" ||
+          status === "declined" ||
+          status === "DECLINED" ||
+          status === 3 ||
+          status === "3"
+        ) {
+          console.log("❌ Pago RECHAZADO");
+          return {
+            success: false,
+            status,
+            reason: "rejected",
+            data: statusData,
+          };
+        }
+
+        // Estado pendiente
+        if (
+          status === "pending" ||
+          status === "PENDING" ||
+          status === 1 ||
+          status === "1"
+        ) {
+          console.log("⏳ Pago PENDIENTE, esperando...");
+          await new Promise((resolve) => setTimeout(resolve, interval));
+          continue;
+        }
+
+        // Si no reconocemos el estado, asumir pendiente
+        console.log("❓ Estado no reconocido:", status, "- Esperando...");
+        await new Promise((resolve) => setTimeout(resolve, interval));
+      } catch (error) {
+        console.error(`⚠️ Error en check attempt ${attempts}:`, error);
+
+        // Si es 404, la referencia puede no existir todavía
+        if (error.response?.status === 404 && attempts < 5) {
+          console.log("🔍 Referencia no encontrada aún, esperando...");
+          await new Promise((resolve) => setTimeout(resolve, interval));
+          continue;
+        }
+
+        // Si es otro error, continuar polling
+        await new Promise((resolve) => setTimeout(resolve, interval));
+      }
+    }
+
+    console.log("⏰ Timeout después de", maxAttempts, "intentos");
+    return {
+      success: false,
+      reason: "timeout",
+      attempts: maxAttempts,
+    };
+  };
+
+  // Función para formatear moneda
+  const formatCurrency = (amount) => {
+    if (!amount) return "$0";
+    const numAmount = parseFloat(amount);
+    if (isNaN(numAmount)) return "$0";
+
+    return new Intl.NumberFormat("es-CO", {
+      style: "currency",
+      currency: "COP",
+      minimumFractionDigits: 0,
+    }).format(numAmount);
   };
 
   const handleSubmit = async (formData) => {
@@ -379,8 +725,9 @@ const Payments = () => {
     const statusConfig = {
       pending: { class: "bg-warning", text: "Pendiente" },
       completed: { class: "bg-success", text: "Completado" },
-      failed: { class: "bg-danger", text: "Fallido" },
-      cancelled: { class: "bg-secondary", text: "Cancelado" },
+      rechazado: { class: "bg-danger", text: "Rechazado" },
+      anulado: { class: "bg-secondary", text: "Anulado" },
+      error: { class: "bg-dark", text: "Error" },
     };
 
     const config = statusConfig[status] || {
@@ -462,20 +809,21 @@ const Payments = () => {
             </select>
           </div>
           <div className="col-md-3">
-            <div className="stats-summary">
-              <div className="stat-item">
-                <span className="stat-label">Total:</span>
-                <span className="stat-value">
-                  $
-                  {payments
-                    .reduce(
-                      (sum, p) =>
-                        sum + (p.Payment_total_payment || p.amount || 0),
-                      0
-                    )
-                    .toLocaleString()}
-                </span>
-              </div>
+            <div className="stat-item">
+              <span className="stat-label">Total:</span>
+              <span className="stat-value">
+                $
+                {payments
+                  .reduce((sum, p) => {
+                    // Obtener el valor como número
+                    const amount = parseFloat(
+                      p.Payment_total_payment || p.amount || 0
+                    );
+                    // Sumar solo si es un número válido
+                    return sum + (isNaN(amount) ? 0 : amount);
+                  }, 0)
+                  .toLocaleString()}
+              </span>
             </div>
           </div>
         </div>
