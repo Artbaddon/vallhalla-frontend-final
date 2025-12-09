@@ -208,10 +208,27 @@ const Apartments = () => {
       }),
   });
 
-  const apartments = useMemo(
-    () => apartmentsResource.items ?? [],
-    [apartmentsResource.items],
-  );
+  const apartments = useMemo(() => {
+    // Prevent duplicated rows caused by backend joins returning repeats
+    const seen = new Set();
+    return (apartmentsResource.items ?? []).filter((apartment) => {
+      const uniqueKey =
+        apartment?.Apartment_id ??
+        apartment?.id ??
+        `${apartment?.Apartment_number}-${apartment?.Tower_FK_ID}`;
+
+      if (!uniqueKey) {
+        return true;
+      }
+
+      if (seen.has(uniqueKey)) {
+        return false;
+      }
+
+      seen.add(uniqueKey);
+      return true;
+    });
+  }, [apartmentsResource.items]);
   const towers = towersQuery.items ?? [];
   const statuses = statusesQuery.items ?? [];
   const owners = ownersQuery.items ?? [];

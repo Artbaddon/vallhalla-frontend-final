@@ -6,6 +6,41 @@ import Swal from "sweetalert2";
 import GuardModal from "./GuardModal";
 import './Guards.css';
 
+const resolveGuardId = (guard) =>
+  guard?.id ??
+  guard?.Guard_id ??
+  guard?.guard_id ??
+  guard?.user_id ??
+  guard?.Users_id ??
+  guard?.documentNumber ??
+  guard?.username ??
+  null;
+
+const selectGuardCollection = (payload) => {
+  if (!payload) return [];
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload.data)) return payload.data;
+  if (Array.isArray(payload.results)) return payload.results;
+  if (Array.isArray(payload.items)) return payload.items;
+  if (Array.isArray(payload.guards)) return payload.guards;
+  return [];
+};
+
+const dedupeGuards = (collection) => {
+  const seen = new Set();
+  return collection.filter((guard) => {
+    const guardKey = resolveGuardId(guard);
+    if (!guardKey) {
+      return true;
+    }
+    if (seen.has(guardKey)) {
+      return false;
+    }
+    seen.add(guardKey);
+    return true;
+  });
+};
+
 const Guards = () => {
   const [showModal, setShowModal] = useState(false);
   const [editingGuard, setEditingGuard] = useState(null);
@@ -29,7 +64,8 @@ const Guards = () => {
 
   // Extract guards array from response
   const guards = useMemo(() => {
-    return guardsData.data || [];
+    const collection = selectGuardCollection(guardsData);
+    return dedupeGuards(collection);
   }, [guardsData]);
 
   // Filter guards based on search term and shift

@@ -480,7 +480,7 @@ const OwnerModal = ({
           className="btn-close"
           onClick={handleClose}
           aria-label="Close"
-        ></button>
+        >X</button>
       </div>
 
       <form onSubmit={handleSubmit(onSubmitForm)}>

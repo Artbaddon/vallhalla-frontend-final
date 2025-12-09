@@ -15,7 +15,6 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
   const isOwnerRole = roleKey === 'OWNER';
   const { register, handleSubmit, reset, formState: { errors } } = useForm();
   const queryClient = useQueryClient();
-  const [selectedFiles, setSelectedFiles] = useState([]);
   const [showResponseForm, setShowResponseForm] = useState(false);
   const [adminResponse, setAdminResponse] = useState('');
   const [loading, setLoading] = useState(false);
@@ -46,6 +45,8 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
 
     return undefined;
   };
+
+  const isRespondableStatus = (statusId) => statusId === 1 || statusId === 2;
 
   const openResponseForm = useCallback((initialText = '') => {
     if (!isAdminRole) {
@@ -163,80 +164,28 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
           priority: 'MEDIUM'
         });
       }
-      setSelectedFiles([]);
       closeResponseForm();
     }
   }, [show, pqrs, mode, reset, isOwnerRole, user, closeResponseForm]);
 
-  // Handle file selection
-  const handleFileChange = (e) => {
-    const files = Array.from(e.target.files);
-    
-    // Validate file types
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'application/pdf', 'text/plain'];
-    const invalidFiles = files.filter(file => !allowedTypes.includes(file.type));
-    
-    if (invalidFiles.length > 0) {
-      toast.error('Tipo de archivo no permitido. Solo se permiten imágenes, PDFs y archivos de texto.');
-      return;
-    }
-    
-    // Validate file size (5MB max)
-    const oversizedFiles = files.filter(file => file.size > 5 * 1024 * 1024);
-    if (oversizedFiles.length > 0) {
-      toast.error('El tamaño del archivo no debe exceder 5MB.');
-      return;
-    }
-    
-    // Limit to 5 files
-    if (files.length > 5) {
-      toast.error('Máximo 5 archivos permitidos.');
-      return;
-    }
-    
-    setSelectedFiles(files);
-  };
-
-  // Remove selected file
-  const removeFile = (index) => {
-    setSelectedFiles(prev => prev.filter((_, i) => i !== index));
-  };
-
   const onSubmit = async (data) => {
     try {
       setLoading(true);
+      const payload = {
+        subject: data.subject,
+        category_id: parseInt(data.category_id, 10),
+        owner_id: parseInt(data.owner_id, 10),
+        description: data.description,
+        priority: data.priority
+      };
 
       if (mode === 'create') {
-        // Create FormData for multipart form submission
-        const formData = new FormData();
-        
-        // Add form fields
-        formData.append('subject', data.subject);
-        formData.append('category_id', data.category_id);
-        formData.append('owner_id', data.owner_id);
-        formData.append('description', data.description);
-        formData.append('priority', data.priority);
-        
-        // Add files if any
-        selectedFiles.forEach(file => {
-          formData.append('attachments', file);
-        });
-
-  await pqrsAPI.create(formData);
-  queryClient.invalidateQueries('pqrs');
+        await pqrsAPI.create(payload);
+        queryClient.invalidateQueries('pqrs');
         toast.success('PQRS creado exitosamente');
       } else if (mode === 'edit') {
-        // For updates, we don't send files (would need separate endpoint)
-        const updateData = {
-          subject: data.subject,
-          category_id: parseInt(data.category_id),
-          owner_id: parseInt(data.owner_id),
-          description: data.description,
-          priority: data.priority
-        };
-        
-  await pqrsAPI.update(pqrs.PQRS_id, updateData);
-  queryClient.invalidateQueries('pqrs');
+        await pqrsAPI.update(pqrs.PQRS_id, payload);
+        queryClient.invalidateQueries('pqrs');
         toast.success('PQRS actualizado exitosamente');
       }
 
@@ -256,6 +205,12 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
       return;
     }
 
+    const currentStatusId = resolveCurrentStatusId(pqrs);
+    if (!isRespondableStatus(currentStatusId)) {
+      toast.error('Solo se puede responder cuando el PQRS está Abierto o En proceso');
+      return;
+    }
+
     if (!adminResponse.trim()) {
       toast.error('Por favor ingrese una respuesta');
       return;
@@ -263,8 +218,7 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
 
     try {
       setLoading(true);
-      const currentStatusId = resolveCurrentStatusId(pqrs);
-      const nextStatusId = currentStatusId === 3 ? 3 : 2;
+      const nextStatusId = 4; // Closed after admin response
       await pqrsAPI.updateStatus(pqrs.PQRS_id, {
         status_id: nextStatusId,
         admin_response: adminResponse.trim()
@@ -357,9 +311,8 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
     const renderViewMode = () => {
       const safePQRS = pqrs || {};
       const currentStatusId = resolveCurrentStatusId(safePQRS);
-      const isResolvedStatus = currentStatusId === 3;
       const canShowResponseButton =
-        isAdminRole && !showResponseForm && (!safePQRS.PQRS_answer || isResolvedStatus);
+        isAdminRole && !showResponseForm && isRespondableStatus(currentStatusId);
       const responseButtonLabel = safePQRS.PQRS_answer ? 'Actualizar respuesta' : 'Responder';
 
       return (
@@ -659,56 +612,6 @@ const PQRSModal = ({ show, mode = 'create', pqrs, categories, onClose, onSave })
           )}
         </div>
 
-        {mode === 'create' && (
-          <div className="mb-3">
-            <label htmlFor="pqrs-attachments" className="form-label">
-              Archivos adjuntos
-            </label>
-            <input
-              id="pqrs-attachments"
-              type="file"
-              multiple
-              accept="image/*,.pdf,.txt"
-              className="form-control"
-              onChange={handleFileChange}
-              disabled={loading}
-            />
-            <div className="form-text text-muted">
-              Máximo 5 archivos. Tipos permitidos: imágenes, PDF, archivos de texto. Tamaño máximo: 5MB por archivo.
-            </div>
-            {selectedFiles.length > 0 && (
-              <div className="mt-2">
-                <small className="text-muted">Archivos seleccionados:</small>
-                {selectedFiles.map((file, index) => (
-                  <div
-                    key={index}
-                    className="d-flex justify-content-between align-items-center mt-1 p-2 bg-light rounded"
-                  >
-                    <span>
-                      <i className={`bi ${getFileIcon(file.name)} me-2`}></i>
-                      {file.name} ({(file.size / 1024 / 1024).toFixed(2)} MB)
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-outline-danger btn-sm"
-                      onClick={() => removeFile(index)}
-                      disabled={loading}
-                    >
-                      <i className="bi bi-x"></i>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {mode === 'edit' && (
-          <div className="alert alert-info" role="alert">
-            <i className="bi bi-info-circle me-2"></i>
-            Los archivos adjuntos no se pueden modificar al editar un PQRS existente.
-          </div>
-        )}
       </>
     );
 
